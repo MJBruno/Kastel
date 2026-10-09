@@ -70,12 +70,7 @@ fn expect_u8(value: &Value) -> Result<u8, RuntimeError> {
     }
 }
 
-fn expect_buffer_size(value: &Value) -> Result<usize, RuntimeError> {
-    let Value::Integer(size) = value else {
-        return Err(RuntimeError::TypeError);
-    };
-
-    let size = usize::try_from(*size).map_err(|_| RuntimeError::TypeError)?;
+fn validate_network_buffer_size(size: usize) -> Result<(), RuntimeError> {
     if size > MAX_NETWORK_BUFFER {
         return Err(RuntimeError::ModuleError(format!(
             "net: requested buffer exceeds {} bytes",
@@ -83,6 +78,16 @@ fn expect_buffer_size(value: &Value) -> Result<usize, RuntimeError> {
         )));
     }
 
+    Ok(())
+}
+
+fn expect_buffer_size(value: &Value) -> Result<usize, RuntimeError> {
+    let Value::Integer(size) = value else {
+        return Err(RuntimeError::TypeError);
+    };
+
+    let size = usize::try_from(*size).map_err(|_| RuntimeError::TypeError)?;
+    validate_network_buffer_size(size)?;
     Ok(size)
 }
 
@@ -97,22 +102,35 @@ fn expect_bytes(value: &Value) -> Result<Vec<u8>, RuntimeError> {
         _ => return Err(RuntimeError::TypeError),
     };
 
-    elements
-        .iter()
-        .map(|value| match value {
-            Value::Integer(byte) if (0..=255).contains(byte) => Ok(*byte as u8),
-            _ => Err(RuntimeError::TypeError),
-        })
-        .collect()
+    // `MAX_NETWORK_BUFFER` doit également protéger les chemins d'émission
+    // (`TcpStream.write` et `UdpSocket.send`), pas seulement les lectures.
+    // Refuser avant de dupliquer un tableau Kastel arbitrairement volumineux.
+    validate_network_buffer_size(elements.len())?;
+
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(elements.len()).map_err(|error| {
+        RuntimeError::ModuleError(format!("net: cannot allocate byte buffer: {error}"))
+    })?;
+    for value in elements {
+        match value {
+            Value::Integer(byte) if (0..=255).contains(byte) => bytes.push(*byte as u8),
+            _ => return Err(RuntimeError::TypeError),
+        }
+    }
+    Ok(bytes)
 }
 
-fn bytes_value(bytes: &[u8]) -> Value {
-    Value::new_array(
-        bytes
-            .iter()
-            .map(|byte| Value::Integer(*byte as i64))
-            .collect(),
-    )
+fn bytes_value(bytes: &[u8]) -> Result<Value, RuntimeError> {
+    // Une lecture réseau de 16 MiB devient une liste de Values beaucoup plus
+    // volumineuse que le tampon d'octets. Réserver explicitement et convertir
+    // l'échec d'allocation en erreur d'exécution au lieu de laisser `collect`
+    // déclencher une allocation infallible.
+    let mut values = Vec::new();
+    values.try_reserve_exact(bytes.len()).map_err(|error| {
+        RuntimeError::ModuleError(format!("net: cannot allocate byte list: {error}"))
+    })?;
+    values.extend(bytes.iter().map(|byte| Value::Integer(*byte as i64)));
+    Ok(Value::new_array(values))
 }
 
 fn ints_value(values: impl IntoIterator<Item = u32>) -> Value {
@@ -669,7 +687,7 @@ fn tcp_stream_method(
 
             match result {
                 Ok(0) => Ok(Value::new_some(Value::new_array(Vec::new()))),
-                Ok(read) => Ok(Value::new_some(bytes_value(&buffer[..read]))),
+                Ok(read) => Ok(Value::new_some(bytes_value(&buffer[..read])?)),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Value::None),
                 Err(error) => Err(network_error(network_method_operation(name), error)),
             }
@@ -1172,13 +1190,13 @@ fn udp_socket_method(
                 Ok((received, address)) => {
                     if name == "recv_from" {
                         Ok(Value::new_some(Value::new_tuple(vec![
-                            bytes_value(&buffer[..received]),
+                            bytes_value(&buffer[..received])?,
                             Value::new_string(address.ip().to_string()),
                             Value::Integer(i64::from(address.port())),
                         ])))
                     } else {
                         Ok(Value::new_some(Value::new_tuple(vec![
-                            bytes_value(&buffer[..received]),
+                            bytes_value(&buffer[..received])?,
                             Value::new_network(NetworkState::socket_addr(address)),
                         ])))
                     }
@@ -1199,7 +1217,7 @@ fn udp_socket_method(
             let mut buffer = vec![0u8; size];
             match socket.peek_from(&mut buffer) {
                 Ok((received, address)) => Ok(Value::new_some(Value::new_tuple(vec![
-                    bytes_value(&buffer[..received]),
+                    bytes_value(&buffer[..received])?,
                     Value::new_network(NetworkState::socket_addr(address)),
                 ]))),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Value::None),
@@ -1268,7 +1286,7 @@ fn udp_socket_method(
                 };
                 match result {
                     Ok(0) => Ok(Value::new_some(Value::new_array(Vec::new()))),
-                    Ok(received) => Ok(Value::new_some(bytes_value(&buffer[..received]))),
+                    Ok(received) => Ok(Value::new_some(bytes_value(&buffer[..received])?)),
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Value::None),
                     Err(error) => Err(network_error(network_method_operation(name), error)),
                 }
@@ -1626,7 +1644,7 @@ fn ipv4_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkStat
     };
 
     match name {
-        "octets" => Ok(bytes_value(&address.octets())),
+        "octets" => bytes_value(&address.octets()),
         "to_bits" => Ok(Value::Integer(i64::from(address.to_bits()))),
         "is_broadcast" => Ok(Value::Boolean(address.is_broadcast())),
         "is_link_local" => Ok(Value::Boolean(address.is_link_local())),
@@ -1659,7 +1677,7 @@ fn ipv6_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkStat
 
     match name {
         "segments" => Ok(ints_value(address.segments().into_iter().map(u32::from))),
-        "octets" => Ok(bytes_value(&address.octets())),
+        "octets" => bytes_value(&address.octets()),
         "is_loopback" => Ok(Value::Boolean(address.is_loopback())),
         "is_multicast" => Ok(Value::Boolean(address.is_multicast())),
         "is_unique_local" => Ok(Value::Boolean(address.is_unique_local())),
@@ -2023,7 +2041,19 @@ mod tests {
     }
 
     fn bytes(values: &[u8]) -> Value {
-        bytes_value(values)
+        bytes_value(values).expect("small byte arrays should allocate")
+    }
+
+    #[test]
+    fn network_buffer_limit_is_shared_by_send_and_receive_paths() {
+        assert!(validate_network_buffer_size(MAX_NETWORK_BUFFER).is_ok());
+        assert!(matches!(
+            validate_network_buffer_size(MAX_NETWORK_BUFFER + 1),
+            Err(RuntimeError::ModuleError(_))
+        ));
+
+        let valid_bytes = Value::new_array(vec![int(0), int(127), int(255)]);
+        assert_eq!(expect_bytes(&valid_bytes).expect("valid bytes"), vec![0, 127, 255]);
     }
 
     #[test]
