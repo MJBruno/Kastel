@@ -203,6 +203,21 @@ fn with_string_value<R>(
     f(text)
 }
 
+fn expect_request_method(value: &Value) -> Result<String, RuntimeError> {
+    // Vérifier la longueur avant de cloner la chaîne Kastel : une méthode
+    // arbitrairement grande ne doit pas provoquer une seconde allocation
+    // avant que les limites de la requête HTTP ne soient appliquées.
+    with_string_value(value, |method| {
+        if method.is_empty()
+            || method.len() > MAX_REQUEST_HEADERS
+            || !method.bytes().all(is_http_token_byte)
+        {
+            return Err(http_module_error("invalid HTTP method"));
+        }
+        Ok(method.to_owned())
+    })
+}
+
 fn expect_headers(value: &Value) -> Result<Vec<(String, String)>, RuntimeError> {
     let Value::Object(handle) = value else {
         return Err(RuntimeError::TypeError);
@@ -385,7 +400,14 @@ fn validate_request_header_block(
     size = size
         .checked_add(b"Connection: close\r\n\r\n".len())
         .ok_or_else(|| http_module_error("request headers are too large"))?;
+    // Cette vérification doit s'appliquer même s'il n'y a aucun en-tête
+    // utilisateur : autrement, une méthode géante contourne la limite totale.
+    if size > MAX_REQUEST_HEADERS {
+        return Err(http_module_error("request headers exceed 64 KiB"));
+    }
 
+    let mut seen_host = false;
+    let mut seen_content_length = false;
     for (name, value) in user_headers {
         validate_header_name(name)?;
         validate_header_value(value)?;
@@ -397,7 +419,21 @@ fn validate_request_header_block(
                 "the {name} header is reserved by std.http"
             )));
         }
+        if name.eq_ignore_ascii_case("host") {
+            if seen_host {
+                return Err(http_module_error(
+                    "duplicate Host headers are not allowed",
+                ));
+            }
+            seen_host = true;
+        }
         if name.eq_ignore_ascii_case("content-length") {
+            if seen_content_length {
+                return Err(http_module_error(
+                    "duplicate Content-Length headers are not allowed",
+                ));
+            }
+            seen_content_length = true;
             let parsed = value
                 .trim()
                 .parse::<usize>()
@@ -427,8 +463,6 @@ fn write_request(
     user_headers: &[(String, String)],
     body: &[u8],
 ) -> Result<(), RuntimeError> {
-    validate_request_header_block(method, url, user_headers, body.len())?;
-
     write!(stream, "{method} {} HTTP/1.1\r\n", url.path)
         .map_err(|error| RuntimeError::ModuleError(format!("http: write request: {error}")))?;
 
@@ -776,6 +810,10 @@ fn request_impl(
         return Err(http_module_error("request body exceeds 16 MiB"));
     }
 
+    // Rejeter les requêtes invalides avant toute résolution DNS ou connexion.
+    // La validation porte notamment sur le framing et les limites des headers.
+    validate_request_header_block(method, &url, &headers, body.len())?;
+
     let addresses = (url.host.as_str(), url.port)
         .to_socket_addrs()
         .map_err(|error| RuntimeError::NetworkError {
@@ -881,7 +919,7 @@ pub fn native_http_request(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    let method = expect_string(&args[0])?;
+    let method = expect_request_method(&args[0])?;
     request_impl(&method, &args[1], &args[2], &args[3])
 }
 
@@ -990,6 +1028,47 @@ mod tests {
 
         assert!(matches!(
             expect_headers(&value),
+            Err(RuntimeError::ModuleError(_))
+        ));
+    }
+
+    #[test]
+    fn http_rejects_case_insensitive_duplicate_host_and_content_length() {
+        let url = parse_url(&string("http://127.0.0.1/resource")).expect("valid URL");
+
+        let duplicate_hosts = expect_headers(&headers(&[
+            ("Host", "one.example"),
+            ("host", "two.example"),
+        ]))
+        .expect("header values themselves are valid");
+        assert!(matches!(
+            validate_request_header_block("GET", &url, &duplicate_hosts, 0),
+            Err(RuntimeError::ModuleError(_))
+        ));
+
+        let duplicate_lengths = expect_headers(&headers(&[
+            ("Content-Length", "0"),
+            ("content-length", "0"),
+        ]))
+        .expect("header values themselves are valid");
+        assert!(matches!(
+            validate_request_header_block("GET", &url, &duplicate_lengths, 0),
+            Err(RuntimeError::ModuleError(_))
+        ));
+    }
+
+    #[test]
+    fn http_request_header_limit_applies_without_custom_headers() {
+        let url = parse_url(&string("http://127.0.0.1/")).expect("valid URL");
+        let oversized_method = "M".repeat(MAX_REQUEST_HEADERS);
+        assert!(matches!(
+            validate_request_header_block(&oversized_method, &url, &[], 0),
+            Err(RuntimeError::ModuleError(_))
+        ));
+
+        let oversized_method_value = string(&"M".repeat(MAX_REQUEST_HEADERS + 1));
+        assert!(matches!(
+            expect_request_method(&oversized_method_value),
             Err(RuntimeError::ModuleError(_))
         ));
     }
