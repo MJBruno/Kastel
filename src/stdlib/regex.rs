@@ -11,6 +11,7 @@ use std::collections::HashMap;
 const MAX_PATTERN_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_REGEX_OUTPUT_BYTES: usize = MAX_TEXT_BYTES;
+const MAX_REGEX_RESULT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_MATCHES: usize = 100_000;
 const MAX_TOTAL_CAPTURE_SLOTS: usize = 2_000_000;
 const MAX_PATTERN_NODES: usize = 100_000;
@@ -960,7 +961,49 @@ fn find_all_matches(pattern: &Pattern, chars: &[char]) -> Result<Vec<MatchResult
     Ok(result)
 }
 
-fn match_record(text: &[char], matched: &MatchResult) -> Value {
+fn range_utf8_len(text: &[char], start: usize, end: usize) -> Result<usize, RuntimeError> {
+    let range = text
+        .get(start..end)
+        .ok_or_else(|| module_error("invalid internal match range"))?;
+    range.iter().try_fold(0usize, |size, ch| size.checked_add(ch.len_utf8()))
+        .ok_or_else(|| module_error("match result is too large"))
+}
+
+fn checked_match_record_total(
+    text: &[char],
+    matched: &MatchResult,
+    current_total: usize,
+    limit: usize,
+) -> Result<usize, RuntimeError> {
+    let mut total = current_total;
+    let ranges = std::iter::once((matched.start, matched.end)).chain(
+        matched.captures.iter().filter_map(|capture| *capture),
+    );
+
+    for (start, end) in ranges {
+        let bytes = range_utf8_len(text, start, end)?;
+        total = total
+            .checked_add(bytes)
+            .filter(|size| *size <= limit)
+            .ok_or_else(|| module_error("materialized match results exceed the byte limit"))?;
+    }
+    Ok(total)
+}
+
+fn match_record(
+    text: &[char],
+    matched: &MatchResult,
+    materialized_bytes: &mut usize,
+) -> Result<Value, RuntimeError> {
+    // Preflight all duplicated match/capture strings before allocating any of
+    // them. Captures can overlap, so count each materialized copy separately.
+    *materialized_bytes = checked_match_record_total(
+        text,
+        matched,
+        *materialized_bytes,
+        MAX_REGEX_RESULT_BYTES,
+    )?;
+
     let groups = matched
         .captures
         .iter()
@@ -970,7 +1013,7 @@ fn match_record(text: &[char], matched: &MatchResult) -> Value {
         })
         .collect::<Vec<_>>();
 
-    Value::new_record(vec![
+    Ok(Value::new_record(vec![
         ("start".into(), Value::Integer(matched.start as i64)),
         ("end".into(), Value::Integer(matched.end as i64)),
         (
@@ -978,7 +1021,7 @@ fn match_record(text: &[char], matched: &MatchResult) -> Value {
             Value::new_string(char_slice(text, matched.start, matched.end)),
         ),
         ("groups".into(), Value::new_array(groups)),
-    ])
+    ]))
 }
 
 fn expand_replacement(
@@ -1120,7 +1163,15 @@ pub fn native_regex_find(args: &[Value]) -> Result<Value, RuntimeError> {
         Err(error) => return Ok(result_error(error)),
     };
     let chars = text.chars().collect::<Vec<_>>();
-    let result = run_first_from(&pattern, &chars, 0)?.map(|matched| match_record(&chars, &matched));
+    let matched = run_first_from(&pattern, &chars, 0)?;
+    let mut materialized_bytes = 0usize;
+    let result = match matched {
+        Some(matched) => match match_record(&chars, &matched, &mut materialized_bytes) {
+            Ok(record) => Some(record),
+            Err(error) => return Ok(result_error(error.to_string())),
+        },
+        None => None,
+    };
     Ok(Value::new_ok(Value::new_option(result)))
 }
 
@@ -1139,12 +1190,18 @@ pub fn native_regex_find_all(args: &[Value]) -> Result<Value, RuntimeError> {
         Ok(matches) => matches,
         Err(error) => return Ok(result_error(error.to_string())),
     };
-    Ok(Value::new_ok(Value::new_array(
-        matches
-            .iter()
-            .map(|matched| match_record(&chars, matched))
-            .collect(),
-    )))
+    let mut records = Vec::new();
+    if records.try_reserve(matches.len()).is_err() {
+        return Ok(result_error("match result allocation failed"));
+    }
+    let mut materialized_bytes = 0usize;
+    for matched in &matches {
+        match match_record(&chars, matched, &mut materialized_bytes) {
+            Ok(record) => records.push(record),
+            Err(error) => return Ok(result_error(error.to_string())),
+        }
+    }
+    Ok(Value::new_ok(Value::new_array(records)))
 }
 
 pub fn native_regex_replace(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -1375,6 +1432,21 @@ mod tests {
             .unwrap_err()
             .contains("result is too large"));
         assert_eq!(regex_escape_text_with_limit("a+b", 4).unwrap(), "a\\+b");
+    }
+
+    #[test]
+    fn regex_limits_materialized_match_and_capture_bytes() {
+        let text = "abcde".chars().collect::<Vec<_>>();
+        let matched = MatchResult {
+            start: 0,
+            end: 5,
+            captures: vec![Some((0, 5)), Some((1, 3)), None],
+        };
+
+        // The match text and the two captures duplicate 12 bytes in total.
+        assert_eq!(checked_match_record_total(&text, &matched, 0, 12).unwrap(), 12);
+        assert!(checked_match_record_total(&text, &matched, 0, 11).is_err());
+        assert!(checked_match_record_total(&text, &matched, 1, 12).is_err());
     }
 
     #[test]
