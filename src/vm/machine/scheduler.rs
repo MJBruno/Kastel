@@ -34,6 +34,10 @@ pub(crate) const DRAIN_MAX_POLLS: usize = 200_000;
 /// de faire déborder la pile du processus.
 pub(crate) const MAX_NESTED_TASK_DEPTH: usize = 64;
 
+/// Nombre d'entrées de timer périmées tolérées en plus d'une marge liée aux
+/// timers encore actifs avant de reconstruire le tas.
+pub(crate) const STALE_TIMER_COMPACTION_SLACK: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TaskStateStatus {
     Ready,
@@ -711,6 +715,29 @@ impl Scheduler {
 
     fn unregister_timer(&mut self, task_id: usize) {
         self.sleeping_tasks.remove(&task_id);
+        self.compact_stale_timers_if_needed();
+    }
+
+    /// Les entrées du tas sont paresseusement invalidées lorsqu'une tâche est
+    /// annulée ou terminée avant son échéance. Sans compaction, des milliers de
+    /// timers longs annulés peuvent rester en mémoire jusqu'à leur ancienne
+    /// échéance. Reconstruire seulement lorsque le tas dépasse deux fois le
+    /// nombre de timers actifs, plus une marge, évite un balayage à chaque
+    /// annulation tout en bornant l'accumulation des entrées périmées.
+    fn compact_stale_timers_if_needed(&mut self) {
+        let threshold = self
+            .sleeping_tasks
+            .len()
+            .saturating_mul(2)
+            .saturating_add(STALE_TIMER_COMPACTION_SLACK);
+        if self.timers.len() <= threshold {
+            return;
+        }
+
+        let sleeping_tasks = &self.sleeping_tasks;
+        self.timers.retain(|Reverse((deadline, task_id))| {
+            sleeping_tasks.get(task_id) == Some(deadline)
+        });
     }
 
     fn mutex_key(mutex: &Rc<RefCell<MutexState>>) -> usize {
@@ -2848,5 +2875,32 @@ mod timer_allocation_tests {
 
         assert!(result.is_err());
         assert!(timers.is_empty());
+    }
+
+    #[test]
+    fn unregistering_a_timer_compacts_stale_entries_and_preserves_live_timers() {
+        let mut scheduler = Scheduler::new();
+        let now = Instant::now();
+
+        // Simule des timers longs appartenant à des tâches déjà annulées : aucun
+        // n'a d'échéance correspondante dans sleeping_tasks.
+        for id in 0..(STALE_TIMER_COMPACTION_SLACK + 10) {
+            scheduler
+                .timers
+                .push(Reverse((now + Duration::from_secs(300), id)));
+        }
+
+        let cancelled_deadline = now + Duration::from_secs(400);
+        let live_deadline = now + Duration::from_secs(500);
+        scheduler.sleeping_tasks.insert(10_000, cancelled_deadline);
+        scheduler.sleeping_tasks.insert(10_001, live_deadline);
+        scheduler.timers.push(Reverse((cancelled_deadline, 10_000)));
+        scheduler.timers.push(Reverse((live_deadline, 10_001)));
+
+        scheduler.unregister_timer(10_000);
+
+        assert_eq!(scheduler.sleeping_tasks.len(), 1);
+        assert_eq!(scheduler.timers.len(), 1);
+        assert_eq!(scheduler.next_timer_deadline(), Some(live_deadline));
     }
 }
