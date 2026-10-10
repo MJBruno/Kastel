@@ -655,6 +655,28 @@ impl Scheduler {
         None
     }
 
+    fn reserve_sleeping_task_capacity(
+        sleeping_tasks: &mut HashMap<usize, Instant>,
+        additional: usize,
+    ) -> Result<(), RuntimeError> {
+        sleeping_tasks
+            .try_reserve(additional)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler sleeping task table",
+            })
+    }
+
+    fn reserve_timer_heap_capacity(
+        timers: &mut BinaryHeap<Reverse<(Instant, usize)>>,
+        additional: usize,
+    ) -> Result<(), RuntimeError> {
+        timers
+            .try_reserve(additional)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler timer heap",
+            })
+    }
+
     pub(crate) fn sleep_task(
         shared: &Rc<RefCell<Self>>,
         task_id: usize,
@@ -674,6 +696,13 @@ impl Scheduler {
         {
             return Err(RuntimeError::TaskNotFound);
         }
+
+        // Reserve both data structures before changing either logical state.
+        // Otherwise a failed timer-heap growth could leave a sleep registration
+        // in the map without a corresponding heap entry, causing a task to wait
+        // forever or making the scheduler compute the wrong next deadline.
+        Self::reserve_sleeping_task_capacity(&mut scheduler.sleeping_tasks, 1)?;
+        Self::reserve_timer_heap_capacity(&mut scheduler.timers, 1)?;
 
         scheduler.sleeping_tasks.insert(task_id, deadline);
         scheduler.timers.push(Reverse((deadline, task_id)));
@@ -2795,5 +2824,29 @@ impl Scheduler {
             RuntimeError::WithLocation { source, .. } => Self::root_runtime_error(source, values),
             _ => {}
         }
+    }
+}
+
+
+#[cfg(test)]
+mod timer_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn sleeping_task_reservation_rejects_capacity_overflow_without_mutation() {
+        let mut sleeping_tasks = HashMap::new();
+        let result = Scheduler::reserve_sleeping_task_capacity(&mut sleeping_tasks, usize::MAX);
+
+        assert!(result.is_err());
+        assert!(sleeping_tasks.is_empty());
+    }
+
+    #[test]
+    fn timer_heap_reservation_rejects_capacity_overflow_without_mutation() {
+        let mut timers = BinaryHeap::new();
+        let result = Scheduler::reserve_timer_heap_capacity(&mut timers, usize::MAX);
+
+        assert!(result.is_err());
+        assert!(timers.is_empty());
     }
 }
