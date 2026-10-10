@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::rc::{Rc, Weak};
@@ -56,13 +56,19 @@ pub(crate) struct TaskState {
     pub(crate) observed: bool,
     /// Plus aucun handle ne référence la tâche : elle tourne jusqu'au bout,
     /// puis son slot est libéré (et son échec éventuel signalé).
-    pub(crate) detached: bool,
+    /// Partagé avec le handle : `Drop` peut survenir pendant le quantum où le slot
+    /// de la tâche est temporairement retiré du scheduler.
+    pub(crate) detached: Rc<Cell<bool>>,
 }
 
 #[derive(Debug)]
 pub struct TaskHandle {
     pub(crate) id: usize,
     pub(crate) scheduler: Weak<RefCell<Scheduler>>,
+    /// Marque la tâche détachée même quand le scheduler ne peut pas être emprunté
+    /// ou que la tâche est momentanément absente de `tasks` pendant son quantum.
+    pub(crate) detached: Rc<Cell<bool>>,
+    pub(crate) pending_detach: Rc<Cell<bool>>,
 }
 
 impl PartialEq for TaskHandle {
@@ -75,13 +81,17 @@ impl Eq for TaskHandle {}
 
 impl Drop for TaskHandle {
     fn drop(&mut self) {
+        // Publier le détachement avant d’emprunter le scheduler : `tasks[id]`
+        // vaut `None` pendant le quantum, car le TaskState est alors local à poll.
+        self.detached.set(true);
+        self.pending_detach.set(true);
+
         let Some(shared) = self.scheduler.upgrade() else {
             return;
         };
 
-        // `try_borrow_mut` : le handle peut être détruit pendant qu'un emprunt
-        // du scheduler est actif (ex. pendant `poll`). Dans ce cas rare, le slot
-        // n'est pas libéré tout de suite, mais on ne panique jamais.
+        // Évite une panique si Drop se produit pendant un emprunt mutable. Le
+        // marqueur partagé sera traité par le prochain sweep du scheduler.
         if let Ok(mut scheduler) = shared.try_borrow_mut() {
             scheduler.detach(self.id);
         }
@@ -108,6 +118,8 @@ pub(crate) struct Scheduler {
     pub(crate) ready: VecDeque<usize>,
     pub(crate) running: Vec<usize>,
     pub(crate) next_id: usize,
+    /// Indique si un `TaskHandle::drop` n'a pas pu détacher sa tâche immédiatement.
+    pub(crate) pending_detach: Rc<Cell<bool>>,
     pub(crate) quantum: usize,
     pub(crate) waiting_channels: HashMap<usize, VecDeque<usize>>,
     /// Tâches bloquées sur un `send()` d'un canal borné plein.
@@ -158,6 +170,7 @@ impl Scheduler {
             ready: VecDeque::new(),
             running: Vec::new(),
             next_id: 0,
+            pending_detach: Rc::new(Cell::new(false)),
             quantum: DEFAULT_TASK_QUANTUM,
             waiting_channels: HashMap::new(),
             waiting_channel_senders: HashMap::new(),
@@ -231,13 +244,15 @@ impl Scheduler {
                 operation: "scheduler ready queue",
             })?;
 
+        let detached = Rc::new(Cell::new(false));
+        let pending_detach = scheduler.pending_detach.clone();
         let state = TaskState {
             vm,
             status: TaskStateStatus::Ready,
             result: None,
             error: None,
             observed: false,
-            detached: false,
+            detached: detached.clone(),
         };
 
         scheduler.next_id = next_id;
@@ -247,6 +262,8 @@ impl Scheduler {
         Ok(Rc::new(TaskHandle {
             id,
             scheduler: weak,
+            detached,
+            pending_detach,
         }))
     }
 
@@ -269,6 +286,7 @@ impl Scheduler {
             }
 
             let id = loop {
+                scheduler.reclaim_terminal_detached_tasks();
                 scheduler.wake_expired_timers();
 
                 if let Some(stop_at) = deadline
@@ -465,13 +483,17 @@ impl Scheduler {
             task.vm.release_task_resources();
         }
 
-        if finished && task.detached {
+        if finished && task.detached.get() {
             if task.status == TaskStateStatus::Failed && !task.observed {
                 Self::report_unobserved(id, task.error.as_ref());
             }
         } else {
             scheduler.tasks[id] = Some(task);
         }
+
+        // Another handle may have been dropped while the scheduler was borrowed
+        // during this quantum. Reap terminal detached tasks marked by that Drop.
+        scheduler.reclaim_terminal_detached_tasks();
 
         Ok(PollOutcome::Progressed)
     }
@@ -497,26 +519,96 @@ impl Scheduler {
 
     /// Appelé quand le dernier handle d'une tâche est détruit.
     fn detach(&mut self, id: usize) {
-        let Some(slot) = self.tasks.get_mut(id) else {
+        let Some(status) = self
+            .tasks
+            .get(id)
+            .and_then(Option::as_ref)
+            .map(|task| task.status)
+        else {
+            // `None` : tâche en cours d'exécution (sortie temporairement de
+            // `tasks`) ou déjà libérée. On ne touche pas à cet emplacement.
             return;
         };
 
-        // `None` : tâche en cours d'exécution (sortie temporairement de
-        // `tasks`) ou déjà libérée. Cas rare, sans conséquence fonctionnelle.
-        let Some(task) = slot.as_mut() else {
-            return;
-        };
-
-        match task.status {
-            TaskStateStatus::Ready | TaskStateStatus::Waiting => task.detached = true,
-            TaskStateStatus::Completed | TaskStateStatus::Cancelled => *slot = None,
+        match status {
+            TaskStateStatus::Ready | TaskStateStatus::Waiting => {
+                if let Some(task) = self.tasks.get_mut(id).and_then(Option::as_mut) {
+                    task.detached.set(true);
+                }
+            }
+            TaskStateStatus::Completed | TaskStateStatus::Cancelled => {
+                self.tasks[id] = None;
+                self.trim_trailing_empty_task_slots();
+            }
             TaskStateStatus::Failed => {
-                if !task.observed {
+                if let Some(task) = self.tasks.get(id).and_then(Option::as_ref)
+                    && !task.observed
+                {
                     Self::report_unobserved(id, task.error.as_ref());
                 }
-                *slot = None;
+                self.tasks[id] = None;
+                self.trim_trailing_empty_task_slots();
             }
         }
+    }
+
+    /// Libère les tâches terminales détachées dont le handle a été détruit alors
+    /// que le scheduler était emprunté et que `TaskHandle::drop` n'a pas pu
+    /// appeler `detach` directement. Le balayage peut provoquer d'autres Drop ;
+    /// on répète donc jusqu'à ce qu'aucune tâche terminale ne soit récupérable.
+    fn reclaim_terminal_detached_tasks(&mut self) {
+        // Fast path : ne pas scanner toute la table de tâches à chaque quantum.
+        if !self.pending_detach.replace(false) {
+            return;
+        }
+
+        loop {
+            let mut removed_any = false;
+            for id in 0..self.tasks.len() {
+                let reclaim = self.tasks[id].as_ref().is_some_and(|task| {
+                    task.detached.get()
+                        && matches!(
+                            task.status,
+                            TaskStateStatus::Completed
+                                | TaskStateStatus::Failed
+                                | TaskStateStatus::Cancelled
+                        )
+                });
+                if !reclaim {
+                    continue;
+                }
+
+                if let Some(task) = self.tasks[id].take() {
+                    if task.status == TaskStateStatus::Failed && !task.observed {
+                        Self::report_unobserved(id, task.error.as_ref());
+                    }
+                    drop(task);
+                    removed_any = true;
+                }
+            }
+            if !removed_any {
+                break;
+            }
+        }
+        self.trim_trailing_empty_task_slots();
+    }
+
+    /// Retire uniquement les emplacements vides à la fin du tableau.
+    /// Les slots des tâches en cours sont temporairement `None` aussi : ils
+    /// sont protégés par `running` afin de préserver leurs identifiants.
+    fn trim_trailing_empty_task_slots(&mut self) {
+        loop {
+            let Some(last_id) = self.tasks.len().checked_sub(1) else {
+                break;
+            };
+            if self.running.contains(&last_id) || self.tasks[last_id].is_some() {
+                break;
+            }
+            self.tasks.pop();
+        }
+        // `spawn` allocates by appending at `tasks.len()`. Keep both values in
+        // sync when the tail has been reclaimed, permitting safe tail-ID reuse.
+        self.next_id = self.tasks.len();
     }
 
     fn report_unobserved(id: usize, error: Option<&RuntimeError>) {
@@ -2854,6 +2946,90 @@ impl Scheduler {
     }
 }
 
+
+#[cfg(test)]
+mod task_slot_reclamation_tests {
+    use super::*;
+
+    #[test]
+    fn trailing_empty_task_slots_are_reclaimed_and_next_id_is_rewound() {
+        let mut scheduler = Scheduler::new();
+        scheduler.tasks.resize_with(128, || None);
+        scheduler.next_id = 128;
+
+        scheduler.trim_trailing_empty_task_slots();
+
+        assert!(scheduler.tasks.is_empty());
+        assert_eq!(scheduler.next_id, 0);
+    }
+
+    #[test]
+    fn trimming_never_removes_the_slot_of_a_running_task() {
+        let mut scheduler = Scheduler::new();
+        scheduler.tasks.resize_with(8, || None);
+        scheduler.next_id = 8;
+        scheduler.running.push(3);
+
+        scheduler.trim_trailing_empty_task_slots();
+
+        assert_eq!(scheduler.tasks.len(), 4);
+        assert_eq!(scheduler.next_id, 4);
+        assert!(scheduler.running.contains(&3));
+
+        scheduler.running.clear();
+        scheduler.trim_trailing_empty_task_slots();
+
+        assert!(scheduler.tasks.is_empty());
+        assert_eq!(scheduler.next_id, 0);
+    }
+
+    #[test]
+    fn dropping_handle_marks_a_running_task_detached_even_when_its_slot_is_empty() {
+        let shared = Rc::new(RefCell::new(Scheduler::new()));
+        {
+            let mut scheduler = shared.borrow_mut();
+            scheduler.tasks.resize_with(1, || None);
+            scheduler.next_id = 1;
+            scheduler.running.push(0);
+        }
+
+        let detached = Rc::new(Cell::new(false));
+        let pending_detach = shared.borrow().pending_detach.clone();
+        let handle = TaskHandle {
+            id: 0,
+            scheduler: Rc::downgrade(&shared),
+            detached: detached.clone(),
+            pending_detach: pending_detach.clone(),
+        };
+
+        drop(handle);
+
+        assert!(detached.get());
+        assert!(pending_detach.get());
+        let scheduler = shared.borrow();
+        assert!(scheduler.running.contains(&0));
+        assert!(scheduler.tasks[0].is_none());
+    }
+
+    #[test]
+    fn dropping_handle_while_scheduler_is_borrowed_still_publishes_detach() {
+        let shared = Rc::new(RefCell::new(Scheduler::new()));
+        let detached = Rc::new(Cell::new(false));
+        let pending_detach = shared.borrow().pending_detach.clone();
+        let handle = TaskHandle {
+            id: 0,
+            scheduler: Rc::downgrade(&shared),
+            detached: detached.clone(),
+            pending_detach: pending_detach.clone(),
+        };
+
+        let scheduler_borrow = shared.borrow_mut();
+        drop(handle);
+        assert!(detached.get());
+        assert!(pending_detach.get());
+        drop(scheduler_borrow);
+    }
+}
 
 #[cfg(test)]
 mod timer_allocation_tests {
