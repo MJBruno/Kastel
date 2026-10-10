@@ -1,0 +1,8 @@
+push 4 -> ok
+push 6 -> ok
+size -> 2
+sum -> 10
+pop -> 6
+pop -> 4
+pop -> pile vide
+jump -> commande inconnue : jump

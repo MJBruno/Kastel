@@ -1,0 +1,5 @@
+Ok({"nom":"Ana","age":31,"actif":true})
+Ok([1,2,3])
+Ok({"nom":"Bob","tags":["a","b"]})
+Ok("texte")
+Ok(null)

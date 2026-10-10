@@ -5,6 +5,20 @@ use crate::{
     runtime::value::Value,
 };
 
+/// Copie un instantané des entrées avant `update`/`copy`, avec réservation
+/// explicite afin que les erreurs de capacité récupérables remontent au runtime.
+fn clone_dict_entries(
+    entries: &[(Value, Value)],
+    operation: &str,
+) -> Result<Vec<(Value, Value)>, RuntimeError> {
+    let mut snapshot = Vec::new();
+    snapshot.try_reserve_exact(entries.len()).map_err(|_| {
+        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
+    })?;
+    snapshot.extend_from_slice(entries);
+    Ok(snapshot)
+}
+
 // ============================================================
 //                         DICT()
 // ============================================================
@@ -206,7 +220,7 @@ pub fn native_dict_update(args: &[Value]) -> Result<Value, RuntimeError> {
             let object = handle.borrow();
 
             match &*object {
-                Object::Dict(entries) => entries.to_vec(),
+                Object::Dict(entries) => clone_dict_entries(entries, "Dict.update()")?,
                 _ => return Err(RuntimeError::TypeError),
             }
         }
@@ -238,7 +252,7 @@ pub fn native_dict_copy(args: &[Value]) -> Result<Value, RuntimeError> {
             let object = handle.borrow();
 
             match &*object {
-                Object::Dict(entries) => entries.to_vec(),
+                Object::Dict(entries) => clone_dict_entries(entries, "Dict.copy()")?,
                 _ => return Err(RuntimeError::TypeError),
             }
         }
@@ -285,3 +299,19 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("dict".to_string(), Value::NativeFunction(native_dict));
 }
 
+
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn dict_snapshot_preserves_insertion_order_and_values() {
+        let source = vec![
+            (Value::Integer(1), Value::Integer(10)),
+            (Value::Integer(2), Value::Integer(20)),
+        ];
+        let snapshot = clone_dict_entries(&source, "test").unwrap();
+        assert_eq!(snapshot, source);
+    }
+}

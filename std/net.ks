@@ -9,7 +9,9 @@
 //
 // Les sockets créées par std.net sont non bloquantes afin de ne pas bloquer
 // la VM coopérative. `read`, `recv`, `peek` et `accept` renvoient `None`
-// lorsque l'opération ne peut pas avancer immédiatement.
+// lorsque l'opération ne peut pas avancer immédiatement. La connexion TCP
+// utilise un délai maximal de 30 s (DNS reste géré par le résolveur système).
+// Les délais explicites de `connect_tcp_timeout` sont compris entre 1 et 300000 ms.
 
 export func resolve_host(host: str, port: int) -> Result<List<SocketAddr>, str> {
     try {
@@ -59,6 +61,7 @@ export func connect_tcp_addr(address: SocketAddr) -> Result<TcpStream, str> {
     }
 }
 
+// timeout_ms doit être compris entre 1 et 300000 (5 minutes).
 export func connect_tcp_timeout(address: SocketAddr, timeout_ms: int) -> Result<TcpStream, str> {
     try {
         return Ok(tcp_connect_timeout(address, timeout_ms));

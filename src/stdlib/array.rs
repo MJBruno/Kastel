@@ -1,10 +1,91 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::fmt;
 
 use crate::{
     error::runtime_error::RuntimeError, runtime::gc_handle::Gc, runtime::object::Object,
     runtime::value::Value,
 };
+
+/// Taille maximale (en octets) produite par `List.join()`.
+/// Gardée cohérente avec les limites des opérations sur les chaînes.
+const MAX_JOIN_BYTES: usize = 256 * 1024 * 1024;
+
+fn append_join_fragment(
+    output: &mut String,
+    fragment: &str,
+    limit: usize,
+) -> Result<(), RuntimeError> {
+    let new_len = output
+        .len()
+        .checked_add(fragment.len())
+        .filter(|length| *length <= limit)
+        .ok_or_else(|| RuntimeError::FormatError(
+            "résultat trop grand pour List.join()".to_string(),
+        ))?;
+
+    output.try_reserve(new_len - output.len()).map_err(|_| {
+        RuntimeError::FormatError("mémoire insuffisante pour List.join()".to_string())
+    })?;
+    output.push_str(fragment);
+    Ok(())
+}
+
+/// Écrit directement l'affichage dans un tampon borné. Contrairement à
+/// `value.to_string()`, cette approche ne construit pas d'abord une copie
+/// potentiellement énorme avant de vérifier sa taille.
+struct BoundedJoinWriter<'a> {
+    output: &'a mut String,
+    limit: usize,
+    failed: bool,
+}
+
+impl fmt::Write for BoundedJoinWriter<'_> {
+    fn write_str(&mut self, fragment: &str) -> fmt::Result {
+        if self.failed {
+            return Err(fmt::Error);
+        }
+
+        let Some(new_len) = self
+            .output
+            .len()
+            .checked_add(fragment.len())
+            .filter(|length| *length <= self.limit)
+        else {
+            self.failed = true;
+            return Err(fmt::Error);
+        };
+
+        if self.output.try_reserve(new_len - self.output.len()).is_err() {
+            self.failed = true;
+            return Err(fmt::Error);
+        }
+
+        self.output.push_str(fragment);
+        Ok(())
+    }
+}
+
+fn append_join_value(
+    output: &mut String,
+    value: &Value,
+    limit: usize,
+) -> Result<(), RuntimeError> {
+    let mut writer = BoundedJoinWriter {
+        output,
+        limit,
+        failed: false,
+    };
+    let result = fmt::write(&mut writer, format_args!("{value}"));
+
+    if writer.failed || result.is_err() {
+        return Err(RuntimeError::FormatError(
+            "résultat trop grand ou mémoire insuffisante pour List.join()".to_string(),
+        ));
+    }
+
+    Ok(())
+}
 
 fn expect_index(value: &Value) -> Result<usize, RuntimeError> {
     match value {
@@ -85,6 +166,25 @@ fn with_array_mut<R>(
         _ => Err(RuntimeError::TypeError),
     }
 }
+
+/// Réserve la capacité avant toute croissance d'une liste. Cela transforme
+/// les erreurs de capacité/allocation récupérables en erreur du runtime au
+/// lieu de laisser `push`/`insert` tenter une allocation implicite.
+fn reserve_list_growth(array: &mut Vec<Value>, additional: usize) -> Result<(), RuntimeError> {
+    array.try_reserve(additional).map_err(|_| {
+        RuntimeError::FormatError("mémoire insuffisante pour List".to_string())
+    })
+}
+
+/// Copie une tranche après avoir réservé explicitement sa capacité.
+fn try_copy_values(values: &[Value]) -> Result<Vec<Value>, RuntimeError> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(values.len()).map_err(|_| {
+        RuntimeError::FormatError("mémoire insuffisante pour copier List".to_string())
+    })?;
+    copy.extend_from_slice(values);
+    Ok(copy)
+}
 #[allow(dead_code)]
 pub fn native_dict_compat_array_placeholder(_args: &[Value]) -> Result<Value, RuntimeError> {
     Err(RuntimeError::NativeError)
@@ -130,6 +230,7 @@ pub fn native_add(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     with_array_mut(&args[0], |array| {
+        reserve_list_growth(array, 1)?;
         array.push(args[1].clone());
         Ok(())
     })?;
@@ -166,6 +267,7 @@ pub fn native_insert(args: &[Value]) -> Result<Value, RuntimeError> {
             });
         }
 
+        reserve_list_growth(array, 1)?;
         array.insert(index, args[2].clone());
 
         Ok(array.len())
@@ -324,7 +426,7 @@ pub fn native_slice(args: &[Value]) -> Result<Value, RuntimeError> {
             return Ok(Value::new_array(Vec::new()));
         }
 
-        Ok(Value::new_array(array[start..end].to_vec()))
+        Ok(Value::new_array(try_copy_values(&array[start..end])?))
     })
 }
 
@@ -357,10 +459,10 @@ pub fn native_join(args: &[Value]) -> Result<Value, RuntimeError> {
 
         for (index, value) in array.iter().enumerate() {
             if index != 0 {
-                output.push_str(&separator);
+                append_join_fragment(&mut output, &separator, MAX_JOIN_BYTES)?;
             }
 
-            output.push_str(&value.to_string());
+            append_join_value(&mut output, value, MAX_JOIN_BYTES)?;
         }
 
         Ok(Value::new_string(output))
@@ -540,7 +642,7 @@ pub fn native_copy(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| Ok(Value::new_array(array.clone())))
+    with_array(&args[0], |array| Ok(Value::new_array(try_copy_values(array)?)))
 }
 
 // ============================================================
@@ -666,5 +768,72 @@ mod sort_tests {
             }
         }
         assert!(native_sort(&[array]).is_err());
+    }
+}
+
+
+#[cfg(test)]
+mod join_bounds_tests {
+    use super::{append_join_fragment, append_join_value, native_join};
+    use crate::runtime::value::Value;
+
+    #[test]
+    fn join_rejects_output_over_limit_before_appending_fragment() {
+        let mut output = String::from("ab");
+        let error = append_join_fragment(&mut output, "cd", 3).unwrap_err();
+        assert!(format!("{error}").contains("trop grand"));
+        assert_eq!(output, "ab");
+    }
+
+    #[test]
+    fn join_bounds_formatted_values_during_rendering() {
+        let mut output = String::new();
+        let value = Value::new_string("abcdef".to_string());
+        let error = append_join_value(&mut output, &value, 3).unwrap_err();
+        assert!(format!("{error}").contains("List.join"));
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn list_join_keeps_normal_separator_and_value_semantics() {
+        let values = Value::new_array(vec![
+            Value::new_string("a".to_string()),
+            Value::Integer(2),
+            Value::Boolean(true),
+        ]);
+        let result = native_join(&[values, Value::new_string("-".to_string())]).unwrap();
+        assert_eq!(result.as_string_value().as_deref(), Some("a-2-true"));
+    }
+}
+
+
+#[cfg(test)]
+mod list_allocation_tests {
+    use super::{reserve_list_growth, try_copy_values};
+    use crate::runtime::value::Value;
+
+    #[test]
+    fn list_growth_reservation_rejects_capacity_overflow_without_mutation() {
+        let mut values = vec![Value::Integer(7)];
+        let error = reserve_list_growth(&mut values, usize::MAX).unwrap_err();
+
+        assert!(format!("{error}").contains("mémoire insuffisante"));
+        assert_eq!(values.len(), 1);
+        assert!(matches!(values[0], Value::Integer(7)));
+    }
+
+    #[test]
+    fn fallible_list_copy_preserves_order_and_values() {
+        let values = vec![
+            Value::Integer(1),
+            Value::new_string("kastel".to_string()),
+            Value::Boolean(true),
+        ];
+        let copied = try_copy_values(&values).unwrap();
+
+        assert_eq!(copied.len(), 3);
+        assert!(matches!(copied[0], Value::Integer(1)));
+        assert_eq!(copied[1].as_string_value().as_deref(), Some("kastel"));
+        assert!(matches!(copied[2], Value::Boolean(true)));
     }
 }

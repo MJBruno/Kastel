@@ -33,6 +33,19 @@ pub(crate) const MAX_DISPLAY_DEPTH: usize = 100;
 /// Profondeur maximale d'imbrication pour `json_encode`.
 pub(crate) const MAX_JSON_DEPTH: usize = 512;
 
+/// Réserve explicitement l'espace nécessaire à un tampon temporaire du
+/// runtime. Les échecs récupérables deviennent des erreurs Kastel au lieu
+/// de déclencher une allocation implicite lors d'un `collect()`.
+fn try_reserve_vec<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    operation: &str,
+) -> Result<(), RuntimeError> {
+    values.try_reserve(additional).map_err(|_| {
+        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
+    })
+}
+
 pub(crate) struct ContainerGuard(());
 
 impl ContainerGuard {
@@ -703,7 +716,12 @@ impl Value {
 
     /// Copie des éléments (instantané, dans l'ordre interne).
     pub fn set_elements(&self) -> Result<Vec<Value>, RuntimeError> {
-        self.with_set(|set| Ok(set.to_vec()))
+        self.with_set(|set| {
+            let mut elements = Vec::new();
+            try_reserve_vec(&mut elements, set.len(), "copie des éléments de Set")?;
+            elements.extend(set.iter().cloned());
+            Ok(elements)
+        })
     }
 
     // ============================================================
@@ -868,7 +886,9 @@ impl Value {
 
     pub fn dict_keys(&self) -> Result<Value, RuntimeError> {
         self.with_dict(|entries| {
-            let keys = entries.iter().map(|(key, _)| key.clone()).collect();
+            let mut keys = Vec::new();
+            try_reserve_vec(&mut keys, entries.len(), "Dict.keys()")?;
+            keys.extend(entries.iter().map(|(key, _)| key.clone()));
 
             Ok(Value::new_array(keys))
         })
@@ -876,7 +896,9 @@ impl Value {
 
     pub fn dict_values(&self) -> Result<Value, RuntimeError> {
         self.with_dict(|entries| {
-            let values = entries.iter().map(|(_, value)| value.clone()).collect();
+            let mut values = Vec::new();
+            try_reserve_vec(&mut values, entries.len(), "Dict.values()")?;
+            values.extend(entries.iter().map(|(_, value)| value.clone()));
 
             Ok(Value::new_array(values))
         })
@@ -884,10 +906,16 @@ impl Value {
 
     pub fn dict_items(&self) -> Result<Value, RuntimeError> {
         self.with_dict(|entries| {
-            let items = entries
-                .iter()
-                .map(|(key, value)| Value::new_array(vec![key.clone(), value.clone()]))
-                .collect();
+            let mut items = Vec::new();
+            try_reserve_vec(&mut items, entries.len(), "Dict.entries()")?;
+
+            for (key, value) in entries.iter() {
+                let mut pair = Vec::new();
+                try_reserve_vec(&mut pair, 2, "paire Dict.entries()")?;
+                pair.push(key.clone());
+                pair.push(value.clone());
+                items.push(Value::new_array(pair));
+            }
 
             Ok(Value::new_array(items))
         })
@@ -1803,5 +1831,42 @@ impl Value {
 
             _ => false,
         }
+    }
+}
+
+
+#[cfg(test)]
+mod collection_snapshot_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn dict_snapshot_methods_preserve_order_and_values() {
+        let dict = Value::new_dict(vec![
+            (Value::Integer(1), Value::Integer(10)),
+            (Value::Integer(2), Value::Integer(20)),
+        ]);
+
+        let keys = dict.dict_keys().unwrap();
+        assert_eq!(keys.array_len().unwrap(), 2);
+        assert_eq!(keys.array_get(0).unwrap(), Value::Integer(1));
+        assert_eq!(keys.array_get(1).unwrap(), Value::Integer(2));
+
+        let values = dict.dict_values().unwrap();
+        assert_eq!(values.array_get(0).unwrap(), Value::Integer(10));
+        assert_eq!(values.array_get(1).unwrap(), Value::Integer(20));
+
+        let entries = dict.dict_items().unwrap();
+        assert_eq!(entries.array_len().unwrap(), 2);
+        let first = entries.array_get(0).unwrap();
+        assert_eq!(first.array_get(0).unwrap(), Value::Integer(1));
+        assert_eq!(first.array_get(1).unwrap(), Value::Integer(10));
+    }
+
+    #[test]
+    fn temporary_vector_reservation_rejects_capacity_overflow() {
+        let mut values: Vec<Value> = Vec::new();
+        let error = try_reserve_vec(&mut values, usize::MAX, "test").unwrap_err();
+        assert!(format!("{error}").contains("mémoire insuffisante"));
+        assert!(values.is_empty());
     }
 }

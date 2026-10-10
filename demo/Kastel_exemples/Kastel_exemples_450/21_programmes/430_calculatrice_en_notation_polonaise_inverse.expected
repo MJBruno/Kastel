@@ -1,0 +1,4 @@
+Ok(14.0)
+Ok(23.0)
+Err(division par zero)
+Err(operandes manquants)

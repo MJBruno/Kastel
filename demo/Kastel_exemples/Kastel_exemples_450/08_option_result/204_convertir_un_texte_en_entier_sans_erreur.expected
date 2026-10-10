@@ -1,0 +1,4 @@
+  42 -> Some(42)
+ 4x2 -> None
+     -> None
+ 007 -> Some(7)
