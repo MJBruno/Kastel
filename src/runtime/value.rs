@@ -625,14 +625,23 @@ impl Value {
     /// Construit un ensemble en éliminant les doublons (le premier
     /// exemplaire est conservé).
     pub fn new_set(elements: Vec<Value>) -> Self {
-        Self::new_heap_object(Object::Set(SetElements::from_values(elements)))
+        Self::try_new_set(elements).expect("échec d'allocation lors de la construction du Set")
+    }
+
+    /// Variante récupérable utilisée par les opérations natives du runtime.
+    pub fn try_new_set(elements: Vec<Value>) -> Result<Self, RuntimeError> {
+        Ok(Self::new_heap_object(Object::Set(
+            SetElements::try_from_values(elements)?,
+        )))
     }
 
     /// Construit un ensemble à partir d'éléments DÉJÀ uniques (sous-ensemble
     /// ou copie d'un ensemble existant) : évite de refaire le dédoublonnage.
     /// L'appelant garantit l'unicité.
-    pub(crate) fn new_set_unchecked(elements: Vec<Value>) -> Self {
-        Self::new_heap_object(Object::Set(SetElements::from_unique(elements)))
+    pub(crate) fn try_new_set_unchecked(elements: Vec<Value>) -> Result<Self, RuntimeError> {
+        Ok(Self::new_heap_object(Object::Set(
+            SetElements::try_from_unique(elements)?,
+        )))
     }
 
     fn with_set<R>(
@@ -682,7 +691,7 @@ impl Value {
         }
 
         self.with_set_mut(|set| {
-            set.push_new(value, hash);
+            set.try_push_new(value, hash)?;
             Ok(true)
         })
     }
@@ -800,7 +809,16 @@ impl Value {
     // ------------------------------------------------------------
 
     pub fn new_dict(entries: Vec<(Value, Value)>) -> Self {
-        Self::new_heap_object(Object::Dict(DictEntries::from_pairs(entries)))
+        Self::try_new_dict(entries)
+            .expect("échec d'allocation lors de la construction du Dict")
+    }
+
+    /// Variante récupérable utilisée quand les données peuvent être contrôlées
+    /// par un programme Kastel ou provenir d'une entrée externe.
+    pub fn try_new_dict(entries: Vec<(Value, Value)>) -> Result<Self, RuntimeError> {
+        Ok(Self::new_heap_object(Object::Dict(
+            DictEntries::try_from_pairs(entries)?,
+        )))
     }
 
     fn with_dict<R>(
@@ -854,7 +872,7 @@ impl Value {
         self.with_dict_mut(|entries| {
             match position {
                 Some(position) => entries.set_value_at(position, value),
-                None => entries.push_new(key.clone(), value, hash),
+                None => entries.try_push_new(key.clone(), value, hash)?,
             }
 
             Ok(())

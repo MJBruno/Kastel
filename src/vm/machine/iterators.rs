@@ -632,22 +632,49 @@ impl VirtualMachine {
     // ============================================================
 
     fn iterator_collect(&mut self, iterator: &Value) -> Result<Value, RuntimeError> {
+        self.iterator_collect_with_limit(
+            iterator,
+            crate::runtime::iterator::MAX_MATERIALIZED_ITERATOR_ELEMENTS,
+        )
+    }
+
+    fn iterator_collect_with_limit(
+        &mut self,
+        iterator: &Value,
+        limit: usize,
+    ) -> Result<Value, RuntimeError> {
         let mut values = Vec::new();
 
         loop {
-            match self.iterator_next_value(iterator) {
-                Ok(value) => {
-                    // Tenue seulement par `values` jusqu'au tableau final.
-                    self.protect(&value);
-                    values.push(value);
-                }
-
-                Err(RuntimeError::IteratorExhausted) => {
-                    break;
-                }
-
-                Err(error) => return Err(error),
+            // Peek d'abord : à la limite, la prochaine valeur reste dans le
+            // cache de l'itérateur au lieu d'être consommée puis perdue.
+            if !self.iterator_has_next_value(iterator)? {
+                break;
             }
+
+            if values.len() >= limit {
+                return Err(RuntimeError::ResourceLimitExceeded {
+                    resource: "éléments matérialisés par un itérateur",
+                    limit,
+                });
+            }
+
+            // Les deux réservations précèdent toute mutation logique. En cas
+            // d'échec, ni la liste finale ni ses racines temporaires n'avancent.
+            values.try_reserve(1).map_err(|_| {
+                RuntimeError::AllocationFailed {
+                    operation: "la collecte d'un itérateur",
+                }
+            })?;
+            self.temp_roots.try_reserve(1).map_err(|_| {
+                RuntimeError::AllocationFailed {
+                    operation: "la protection GC pendant la collecte d'un itérateur",
+                }
+            })?;
+
+            let value = self.iterator_next_value(iterator)?;
+            self.temp_roots.push(value.clone());
+            values.push(value);
         }
 
         Ok(Value::new_array(values))
@@ -756,5 +783,51 @@ impl VirtualMachine {
 
             _ => Err(RuntimeError::NotCallable),
         }
+    }
+}
+
+
+#[cfg(test)]
+mod collection_limit_tests {
+    use std::rc::Rc;
+
+    use crate::{
+        compiler::compiler::Compiler,
+        error::runtime_error::RuntimeError,
+        frontend::{lexer::lexer::Lexer, parser::Parser},
+        runtime::value::Value,
+        stdlib::execute_native,
+        vm::machine::VirtualMachine,
+    };
+
+    fn test_vm() -> VirtualMachine {
+        let tokens = Lexer::new("let marker = 0;".to_string())
+            .scan_token()
+            .unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let mut compiler = Compiler::new();
+        execute_native(&mut compiler);
+        let function = Rc::new(compiler.compile(&statements).unwrap());
+        VirtualMachine::new(function, None)
+    }
+
+    #[test]
+    fn vm_iterator_collection_accepts_the_exact_limit() {
+        let mut vm = test_vm();
+        let iterator = Value::new_range(0.0, 3.0, 1.0).to_iterator().unwrap();
+        let result = vm.iterator_collect_with_limit(&iterator, 3).unwrap();
+        assert_eq!(result.array_len().unwrap(), 3);
+    }
+
+    #[test]
+    fn vm_iterator_collection_rejects_over_limit_without_consuming_next_value() {
+        let mut vm = test_vm();
+        let iterator = Value::new_range(0.0, 4.0, 1.0).to_iterator().unwrap();
+        let error = vm.iterator_collect_with_limit(&iterator, 3).unwrap_err();
+        assert!(matches!(
+            error,
+            RuntimeError::ResourceLimitExceeded { limit: 3, .. }
+        ));
+        assert_eq!(vm.iterator_next_value(&iterator).unwrap(), Value::Integer(3));
     }
 }

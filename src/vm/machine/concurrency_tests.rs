@@ -166,6 +166,31 @@ fn spawn_then_join_returns_task_result() {
 }
 
 #[test]
+fn failed_spawn_does_not_consume_task_id() {
+    let (vm, result) = run_script(
+        r#"
+        func needs_argument(value: int) -> int { return value; }
+        let dynamic_target: dynamic = needs_argument;
+        let failed = false;
+
+        try {
+            let invalid = spawn(dynamic_target);
+        } catch (e: Err) {
+            failed = true;
+        }
+
+        func work() -> int { return 42; }
+        let task = spawn(work);
+        let value = task.join();
+        "#,
+    );
+
+    result.expect("un spawn échoué ne doit pas corrompre les identifiants suivants");
+    assert!(boolean(&vm, "failed"));
+    assert_eq!(integer(&vm, "value"), 42);
+}
+
+#[test]
 fn task_status_transitions_from_ready_to_waiting_to_done() {
     let (vm, result) = run_script(
         r#"

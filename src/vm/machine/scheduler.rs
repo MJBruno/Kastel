@@ -184,14 +184,17 @@ impl Scheduler {
         module_loader: ModuleLoader,
         module_path: Option<std::path::PathBuf>,
     ) -> Result<Rc<TaskHandle>, RuntimeError> {
-        let id = {
-            let mut scheduler = shared.borrow_mut();
+        // Réserver un identifiant sans le consommer immédiatement. La création
+        // de la VM peut échouer (mauvaise arité, capture interdite, etc.) ; dans
+        // ce cas, le prochain spawn doit pouvoir réutiliser cet identifiant.
+        let (id, next_id) = {
+            let scheduler = shared.borrow();
             let id = scheduler.next_id;
-            scheduler.next_id = scheduler
-                .next_id
-                .checked_add(1)
-                .ok_or(RuntimeError::InvalidFunction)?;
-            id
+            if id != scheduler.tasks.len() {
+                return Err(RuntimeError::InvalidFunction);
+            }
+            let next_id = id.checked_add(1).ok_or(RuntimeError::InvalidFunction)?;
+            (id, next_id)
         };
 
         let weak = Rc::downgrade(shared);
@@ -205,6 +208,25 @@ impl Scheduler {
             id,
         )?;
 
+        let mut scheduler = shared.borrow_mut();
+        // Vérifier avant toute mutation : un échec de réservation ne doit ni
+        // créer de trou dans les identifiants, ni publier une tâche partielle.
+        if id != scheduler.tasks.len() || id != scheduler.next_id {
+            return Err(RuntimeError::InvalidFunction);
+        }
+        scheduler
+            .tasks
+            .try_reserve(1)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler task table",
+            })?;
+        scheduler
+            .ready
+            .try_reserve(1)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler ready queue",
+            })?;
+
         let state = TaskState {
             vm,
             status: TaskStateStatus::Ready,
@@ -214,10 +236,7 @@ impl Scheduler {
             detached: false,
         };
 
-        let mut scheduler = shared.borrow_mut();
-        if id != scheduler.tasks.len() {
-            return Err(RuntimeError::InvalidFunction);
-        }
+        scheduler.next_id = next_id;
         scheduler.tasks.push(Some(Box::new(state)));
         scheduler.ready.push_back(id);
 

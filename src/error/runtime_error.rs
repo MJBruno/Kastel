@@ -60,6 +60,17 @@ pub enum RuntimeError {
     /// Erreur dans un spécificateur de format de chaîne (`{:.2f}`, `{:#x}`, etc.).
     FormatError(String),
 
+    /// Une opération a atteint une limite explicite de ressources.
+    ResourceLimitExceeded {
+        resource: &'static str,
+        limit: usize,
+    },
+
+    /// Une réservation mémoire récupérable a échoué.
+    AllocationFailed {
+        operation: &'static str,
+    },
+
     ObjectFieldNotFound {
         name: String,
         suggestion: Option<String>,
@@ -343,6 +354,14 @@ impl std::fmt::Display for RuntimeError {
                 write!(f, "Format error: {message}")
             }
 
+            RuntimeError::ResourceLimitExceeded { resource, limit } => {
+                write!(f, "La limite de {limit} {resource} a été atteinte.")
+            }
+
+            RuntimeError::AllocationFailed { operation } => {
+                write!(f, "Mémoire insuffisante pendant {operation}.")
+            }
+
             RuntimeError::ObjectFieldNotFound { name, suggestion } => match suggestion {
                 Some(suggestion) => write!(
                     f,
@@ -510,6 +529,8 @@ impl RuntimeError {
             RuntimeError::ModuleError(_) => "ModuleError",
             RuntimeError::NetworkError { .. } => "NetworkError",
             RuntimeError::FormatError(_) => "FormatError",
+            RuntimeError::ResourceLimitExceeded { .. } => "ResourceLimitExceeded",
+            RuntimeError::AllocationFailed { .. } => "AllocationFailed",
             RuntimeError::ObjectFieldNotFound { .. } => "ObjectFieldNotFound",
             RuntimeError::NotIterable => "NotIterable",
             RuntimeError::IteratorExhausted => "IteratorExhausted",

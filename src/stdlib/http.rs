@@ -781,19 +781,20 @@ fn response_value(
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     reason: String,
-) -> Value {
+) -> Result<Value, RuntimeError> {
     let headers = headers
         .into_iter()
         .map(|(name, value)| (Value::new_string(name), Value::new_string(value)))
         .collect();
+    let headers = Value::try_new_dict(headers)?;
 
-    Value::new_record(vec![
+    Ok(Value::new_record(vec![
         ("status".into(), Value::Integer(status)),
-        ("headers".into(), Value::new_dict(headers)),
+        ("headers".into(), headers),
         ("body".into(), body_value(body)),
         ("version".into(), Value::new_string(version)),
         ("reason".into(), Value::new_string(reason)),
-    ])
+    ]))
 }
 
 fn request_impl(
@@ -895,7 +896,7 @@ fn request_impl(
         read_until_eof(&mut reader)?
     };
 
-    Ok(response_value(version, status, headers, body, reason))
+    response_value(version, status, headers, body, reason)
 }
 
 pub fn native_http_get(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -906,7 +907,7 @@ pub fn native_http_get(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    let headers = Value::new_dict(Vec::new());
+    let headers = Value::try_new_dict(Vec::new())?;
     let body = Value::None;
     request_impl("GET", &args[0], &headers, &body)
 }

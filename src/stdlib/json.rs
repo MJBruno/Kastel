@@ -397,7 +397,7 @@ impl JsonParser {
 
         if self.peek() == Some('}') {
             self.advance();
-            return Ok(Value::new_dict(pairs));
+            return Value::try_new_dict(pairs);
         }
 
         loop {
@@ -423,7 +423,7 @@ impl JsonParser {
             }
         }
 
-        Ok(Value::new_dict(pairs))
+        Value::try_new_dict(pairs)
     }
 
     fn parse_array(&mut self) -> Result<Value, RuntimeError> {

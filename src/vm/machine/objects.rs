@@ -24,8 +24,11 @@ impl VirtualMachine {
             fields.push((self.stack[base].clone(), self.stack[base + 1].clone()));
         }
 
+        // Construire le Dict avant de retirer les opérandes : si une réservation
+        // échoue, la pile reste intacte et l'erreur reste récupérable.
+        let object = Value::try_new_dict(fields)?;
         self.stack.truncate(start);
-        self.push(Value::new_dict(fields));
+        self.push(object);
 
         Ok(())
     }

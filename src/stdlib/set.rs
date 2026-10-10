@@ -27,13 +27,39 @@ fn expect_args(args: &[Value], expected: usize) -> Result<(), RuntimeError> {
     Ok(())
 }
 
+/// Réserve explicitement la capacité des vecteurs temporaires du module Set.
+fn try_reserve_vec<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    operation: &str,
+) -> Result<(), RuntimeError> {
+    values.try_reserve(additional).map_err(|_| {
+        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
+    })
+}
+
+/// Copie des valeurs avec une réservation préalable afin de convertir les
+/// erreurs de capacité/allocation récupérables en erreurs Kastel.
+fn try_copy_values(values: &[Value], operation: &str) -> Result<Vec<Value>, RuntimeError> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(values.len()).map_err(|_| {
+        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
+    })?;
+    copy.extend_from_slice(values);
+    Ok(copy)
+}
+
 /// Éléments d'un argument « collection » : un ensemble, un tableau ou un
 /// tuple (`a.union([4, 5])` est accepté).
 fn elements_of(value: &Value) -> Result<Vec<Value>, RuntimeError> {
     match value {
         Value::Object(handle) => match &*handle.borrow() {
-            Object::Array(elements) | Object::Tuple(elements) => Ok(elements.clone()),
-            Object::Set(elements) => Ok(elements.to_vec()),
+            Object::Array(elements) | Object::Tuple(elements) => {
+                try_copy_values(elements, "copie des éléments de collection")
+            }
+            Object::Set(elements) => {
+                try_copy_values(elements, "copie des éléments de Set")
+            }
 
             _ => Err(RuntimeError::TypeError),
         },
@@ -54,7 +80,11 @@ fn contains(elements: &[Value], value: &Value) -> bool {
 
 /// `Set(a, b, c)` : les doublons sont éliminés.
 pub fn native_set(args: &[Value]) -> Result<Value, RuntimeError> {
-    Ok(Value::new_set(args.to_vec()))
+    let mut elements = Vec::new();
+    try_reserve_vec(&mut elements, args.len(), "Set()")?;
+    elements.extend_from_slice(args);
+
+    Value::try_new_set(elements)
 }
 
 // ============================================================
@@ -106,7 +136,7 @@ pub fn native_clear(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn native_copy(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 1)?;
 
-    Ok(Value::new_set_unchecked(args[0].set_elements()?))
+    Value::try_new_set_unchecked(args[0].set_elements()?)
 }
 
 pub fn native_to_list(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -127,10 +157,12 @@ pub fn native_union(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 2)?;
 
     let mut elements = args[0].set_elements()?;
-    elements.extend(elements_of(&args[1])?);
+    let other = elements_of(&args[1])?;
+    try_reserve_vec(&mut elements, other.len(), "Set.union()")?;
+    elements.extend(other);
 
     // `new_set` dédoublonne aussi les doublons éventuels de `b`.
-    Ok(Value::new_set(elements))
+    Value::try_new_set(elements)
 }
 
 /// `a.intersection(b)` : éléments présents dans `a` ET dans `b`.
@@ -138,13 +170,17 @@ pub fn native_intersection(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 2)?;
 
     let other = elements_of(&args[1])?;
-    let elements = args[0]
-        .set_elements()?
-        .into_iter()
-        .filter(|element| contains(&other, element))
-        .collect();
+    let source = args[0].set_elements()?;
+    let mut elements = Vec::new();
+    try_reserve_vec(&mut elements, source.len(), "Set.intersection()")?;
 
-    Ok(Value::new_set_unchecked(elements))
+    for element in source {
+        if contains(&other, &element) {
+            elements.push(element);
+        }
+    }
+
+    Value::try_new_set_unchecked(elements)
 }
 
 /// `a.difference(b)` : éléments de `a` absents de `b`.
@@ -152,13 +188,17 @@ pub fn native_difference(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 2)?;
 
     let other = elements_of(&args[1])?;
-    let elements = args[0]
-        .set_elements()?
-        .into_iter()
-        .filter(|element| !contains(&other, element))
-        .collect();
+    let source = args[0].set_elements()?;
+    let mut elements = Vec::new();
+    try_reserve_vec(&mut elements, source.len(), "Set.difference()")?;
 
-    Ok(Value::new_set_unchecked(elements))
+    for element in source {
+        if !contains(&other, &element) {
+            elements.push(element);
+        }
+    }
+
+    Value::try_new_set_unchecked(elements)
 }
 
 /// `a.symmetric_difference(b)` : éléments présents dans un seul des deux.
@@ -167,22 +207,31 @@ pub fn native_symmetric_difference(args: &[Value]) -> Result<Value, RuntimeError
 
     let left = args[0].set_elements()?;
     let right = elements_of(&args[1])?;
+    let maximum_len = left.len().checked_add(right.len()).ok_or_else(|| {
+        RuntimeError::FormatError("capacité trop grande pour Set.symmetric_difference()".to_string())
+    })?;
 
-    let mut elements: Vec<Value> = left
-        .iter()
-        .filter(|element| !contains(&right, element))
-        .cloned()
-        .collect();
+    let mut elements = Vec::new();
+    try_reserve_vec(
+        &mut elements,
+        maximum_len,
+        "Set.symmetric_difference()",
+    )?;
 
-    elements.extend(
-        right
-            .iter()
-            .filter(|element| !contains(&left, element))
-            .cloned(),
-    );
+    for element in &left {
+        if !contains(&right, element) {
+            elements.push(element.clone());
+        }
+    }
+
+    for element in &right {
+        if !contains(&left, element) {
+            elements.push(element.clone());
+        }
+    }
 
     // `right` peut contenir des doublons (tableau) : on dédoublonne.
-    Ok(Value::new_set(elements))
+    Value::try_new_set(elements)
 }
 
 /// `a.is_subset(b)` : tous les éléments de `a` sont dans `b`.
@@ -413,5 +462,20 @@ mod tests {
 
         let union = native_union(&[a, array]).unwrap();
         assert_eq!(size(&union), 3);
+    }
+
+    #[test]
+    fn temporary_set_vector_reservation_rejects_capacity_overflow() {
+        let mut values: Vec<Value> = Vec::new();
+        let error = try_reserve_vec(&mut values, usize::MAX, "test").unwrap_err();
+        assert!(format!("{error}").contains("mémoire insuffisante"));
+        assert!(values.is_empty());
+    }
+
+    #[test]
+    fn fallible_collection_copy_preserves_order_and_values() {
+        let values = vec![Value::Integer(7), Value::Integer(3), Value::Integer(9)];
+        let copied = try_copy_values(&values, "test").unwrap();
+        assert_eq!(copied, values);
     }
 }

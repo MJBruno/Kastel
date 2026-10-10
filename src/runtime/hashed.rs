@@ -24,7 +24,22 @@
 use std::collections::HashMap;
 use std::ops::Deref;
 
+use crate::error::runtime_error::RuntimeError;
 use crate::runtime::value::Value;
+
+fn allocation_error(operation: &str) -> RuntimeError {
+    RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
+}
+
+fn try_reserve_vec<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    operation: &str,
+) -> Result<(), RuntimeError> {
+    values
+        .try_reserve(additional)
+        .map_err(|_| allocation_error(operation))
+}
 
 /// Table de hachage -> positions dans un `Vec` (plusieurs positions par seau
 /// en cas de collision).
@@ -34,8 +49,37 @@ struct HashIndex {
 }
 
 impl HashIndex {
-    fn insert(&mut self, hash: u64, position: usize) {
-        self.buckets.entry(hash).or_default().push(position);
+    /// Réserve le seau et son emplacement avant de modifier le conteneur.
+    /// Si la réservation échoue, aucune entrée logique n'est ajoutée.
+    fn try_reserve_insert(
+        &mut self,
+        hash: u64,
+        additional: usize,
+    ) -> Result<(), RuntimeError> {
+        if let Some(bucket) = self.buckets.get_mut(&hash) {
+            return try_reserve_vec(bucket, additional, "index de hachage");
+        }
+
+        self.buckets
+            .try_reserve(1)
+            .map_err(|_| allocation_error("index de hachage"))?;
+
+        let mut bucket = Vec::new();
+        bucket
+            .try_reserve_exact(additional)
+            .map_err(|_| allocation_error("seau de hachage"))?;
+
+        // HashMap a été réservée et Vec est déjà alloué : l'insertion suivante
+        // ne demande plus de croissance de ces deux structures.
+        self.buckets.insert(hash, bucket);
+        Ok(())
+    }
+
+    fn insert_reserved(&mut self, hash: u64, position: usize) {
+        self.buckets
+            .get_mut(&hash)
+            .expect("le seau doit être réservé avant l'insertion")
+            .push(position);
     }
 
     fn find(&self, hash: u64, mut matches: impl FnMut(usize) -> bool) -> Option<usize> {
@@ -95,18 +139,25 @@ impl DictEntries {
     /// Construit à partir de paires ; une clé répétée écrase la valeur
     /// précédente (la position de première insertion est conservée).
     pub fn from_pairs(pairs: Vec<(Value, Value)>) -> Self {
+        Self::try_from_pairs(pairs)
+            .expect("échec d'allocation lors de la construction du Dict")
+    }
+
+    pub fn try_from_pairs(pairs: Vec<(Value, Value)>) -> Result<Self, RuntimeError> {
         let mut dict = Self::default();
+        try_reserve_vec(&mut dict.entries, pairs.len(), "construction de Dict")?;
+        try_reserve_vec(&mut dict.hashes, pairs.len(), "index de clés de Dict")?;
 
         for (key, value) in pairs {
             let hash = key.key_hash();
 
             match dict.position(&key, hash) {
                 Some(position) => dict.set_value_at(position, value),
-                None => dict.push_new(key, value, hash),
+                None => dict.try_push_new(key, value, hash)?,
             }
         }
 
-        dict
+        Ok(dict)
     }
 
     /// Position de `key` (de hachage `hash`), s'il est présent.
@@ -118,11 +169,25 @@ impl DictEntries {
 
     /// Ajoute une clé que l'appelant SAIT absente (aucune comparaison ici).
     pub fn push_new(&mut self, key: Value, value: Value, hash: u64) {
-        let position = self.entries.len();
+        self.try_push_new(key, value, hash)
+            .expect("échec d'allocation lors de l'insertion dans Dict");
+    }
 
+    pub fn try_push_new(
+        &mut self,
+        key: Value,
+        value: Value,
+        hash: u64,
+    ) -> Result<(), RuntimeError> {
+        try_reserve_vec(&mut self.entries, 1, "entrées de Dict")?;
+        try_reserve_vec(&mut self.hashes, 1, "hachages de Dict")?;
+        self.index.try_reserve_insert(hash, 1)?;
+
+        let position = self.entries.len();
         self.entries.push((key, value));
         self.hashes.push(hash);
-        self.index.insert(hash, position);
+        self.index.insert_reserved(hash, position);
+        Ok(())
     }
 
     pub fn set_value_at(&mut self, position: usize, value: Value) {
@@ -179,31 +244,44 @@ pub struct SetElements {
 impl SetElements {
     /// Construit en éliminant les doublons (le premier exemplaire est gardé).
     pub fn from_values(values: Vec<Value>) -> Self {
+        Self::try_from_values(values)
+            .expect("échec d'allocation lors de la construction du Set")
+    }
+
+    pub fn try_from_values(values: Vec<Value>) -> Result<Self, RuntimeError> {
         let mut set = Self::default();
+        try_reserve_vec(&mut set.items, values.len(), "construction de Set")?;
+        try_reserve_vec(&mut set.hashes, values.len(), "index d'éléments de Set")?;
 
         for value in values {
             let hash = value.key_hash();
 
             if set.position(&value, hash).is_none() {
-                set.push_new(value, hash);
+                set.try_push_new(value, hash)?;
             }
         }
 
-        set
+        Ok(set)
     }
 
     /// Construit à partir d'éléments que l'appelant garantit DÉJÀ uniques
     /// (sous-ensemble ou copie d'un ensemble existant).
     pub fn from_unique(values: Vec<Value>) -> Self {
+        Self::try_from_unique(values)
+            .expect("échec d'allocation lors de la construction du Set")
+    }
+
+    pub fn try_from_unique(values: Vec<Value>) -> Result<Self, RuntimeError> {
         let mut set = Self::default();
+        try_reserve_vec(&mut set.items, values.len(), "copie des éléments de Set")?;
+        try_reserve_vec(&mut set.hashes, values.len(), "hachages de Set")?;
 
         for value in values {
             let hash = value.key_hash();
-
-            set.push_new(value, hash);
+            set.try_push_new(value, hash)?;
         }
 
-        set
+        Ok(set)
     }
 
     pub fn position(&self, value: &Value, hash: u64) -> Option<usize> {
@@ -214,11 +292,20 @@ impl SetElements {
 
     /// Ajoute un élément que l'appelant SAIT absent (aucune comparaison ici).
     pub fn push_new(&mut self, value: Value, hash: u64) {
-        let position = self.items.len();
+        self.try_push_new(value, hash)
+            .expect("échec d'allocation lors de l'insertion dans Set");
+    }
 
+    pub fn try_push_new(&mut self, value: Value, hash: u64) -> Result<(), RuntimeError> {
+        try_reserve_vec(&mut self.items, 1, "éléments de Set")?;
+        try_reserve_vec(&mut self.hashes, 1, "hachages de Set")?;
+        self.index.try_reserve_insert(hash, 1)?;
+
+        let position = self.items.len();
         self.items.push(value);
         self.hashes.push(hash);
-        self.index.insert(hash, position);
+        self.index.insert_reserved(hash, position);
+        Ok(())
     }
 
     pub fn remove_at(&mut self, position: usize) -> Value {
@@ -269,6 +356,31 @@ mod tests {
 
     fn pair(a: i64, b: i64) -> Value {
         Value::new_tuple(vec![int(a), int(b)])
+    }
+
+    #[test]
+    fn hash_index_reservation_failure_does_not_insert_a_logical_bucket() {
+        let mut index = HashIndex::default();
+        let error = index.try_reserve_insert(17, usize::MAX).unwrap_err();
+        assert!(format!("{error}").contains("mémoire insuffisante"));
+        assert!(index.buckets.is_empty());
+    }
+
+    #[test]
+    fn dict_and_set_mutations_preserve_contents_after_successful_reservation() {
+        let mut dict = DictEntries::default();
+        dict.try_push_new(int(1), int(10), int(1).key_hash())
+            .unwrap();
+        dict.try_push_new(int(2), int(20), int(2).key_hash())
+            .unwrap();
+        assert_eq!(dict.len(), 2);
+        assert_eq!(dict[0], (int(1), int(10)));
+        assert_eq!(dict[1], (int(2), int(20)));
+
+        let mut set = SetElements::default();
+        set.try_push_new(int(7), int(7).key_hash()).unwrap();
+        set.try_push_new(int(8), int(8).key_hash()).unwrap();
+        assert_eq!(&set[..], &[int(7), int(8)]);
     }
 
     #[test]

@@ -236,6 +236,8 @@ impl VirtualMachine {
             | RuntimeError::ModuleError(_)
             | RuntimeError::NetworkError { .. }
             | RuntimeError::FormatError(_)
+            | RuntimeError::ResourceLimitExceeded { .. }
+            | RuntimeError::AllocationFailed { .. }
             | RuntimeError::ObjectFieldNotFound { .. }
             | RuntimeError::NotIterable
             | RuntimeError::IteratorExhausted

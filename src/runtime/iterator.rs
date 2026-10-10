@@ -540,18 +540,60 @@ impl Value {
 //                     MATERIALISATION
 // ================================================================
 
+/// Limite commune aux matérialisations d'itérateurs en List.
+/// Un range peut être infini en pratique (ou simplement trop grand) : ne pas
+/// laisser `list(range(...))` accumuler indéfiniment des valeurs.
+pub(crate) const MAX_MATERIALIZED_ITERATOR_ELEMENTS: usize = 1_000_000;
+
 /// Matérialise un itérable simple en tableau.
 ///
 /// Les itérateurs fonctionnels sont exécutés par `iterator.collect()`
-/// au niveau VM.
+/// au niveau VM. Si la limite ou une réservation est refusée, la prochaine
+/// valeur n'est pas consommée : l'erreur ne perd pas un élément de plus.
 pub fn drain_to_array(value: &Value) -> Result<Value, RuntimeError> {
-    let iterator = value.to_iterator()?;
+    drain_to_array_with_limit(value, MAX_MATERIALIZED_ITERATOR_ELEMENTS)
+}
 
+fn drain_to_array_with_limit(value: &Value, limit: usize) -> Result<Value, RuntimeError> {
+    let iterator = value.to_iterator()?;
     let mut elements = Vec::new();
 
     while iterator.iterator_has_next()? {
+        if elements.len() >= limit {
+            return Err(RuntimeError::ResourceLimitExceeded {
+                resource: "éléments matérialisés par un itérateur",
+                limit,
+            });
+        }
+
+        elements.try_reserve(1).map_err(|_| RuntimeError::AllocationFailed {
+            operation: "la matérialisation d'un itérateur",
+        })?;
         elements.push(iterator.iterator_next()?);
     }
 
     Ok(Value::new_array(elements))
+}
+
+#[cfg(test)]
+mod materialization_tests {
+    use super::*;
+
+    #[test]
+    fn iterator_materialization_accepts_the_exact_limit() {
+        let iterator = Value::new_range(0.0, 3.0, 1.0).to_iterator().unwrap();
+        let result = drain_to_array_with_limit(&iterator, 3).unwrap();
+        assert_eq!(result.array_len().unwrap(), 3);
+    }
+
+    #[test]
+    fn iterator_materialization_rejects_over_limit_without_consuming_next_value() {
+        let iterator = Value::new_range(0.0, 4.0, 1.0).to_iterator().unwrap();
+        let error = drain_to_array_with_limit(&iterator, 3).unwrap_err();
+        assert!(matches!(
+            error,
+            RuntimeError::ResourceLimitExceeded { limit: 3, .. }
+        ));
+        assert_eq!(iterator.iterator_next().unwrap(), Value::Integer(3));
+    }
 }

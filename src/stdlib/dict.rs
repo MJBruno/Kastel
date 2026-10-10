@@ -31,7 +31,7 @@ pub fn native_dict(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    Ok(Value::new_dict(Vec::new()))
+    Value::try_new_dict(Vec::new())
 }
 
 // ============================================================
@@ -260,7 +260,7 @@ pub fn native_dict_copy(args: &[Value]) -> Result<Value, RuntimeError> {
         _ => return Err(RuntimeError::TypeError),
     };
 
-    Ok(Value::new_dict(entries))
+    Value::try_new_dict(entries)
 }
 
 // ============================================================
