@@ -8,13 +8,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener,
     TcpStream, ToSocketAddrs, UdpSocket,
 };
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{
     error::runtime_error::RuntimeError,
@@ -23,6 +23,9 @@ use crate::{
 
 const MAX_NETWORK_BUFFER: usize = 16 * 1024 * 1024;
 const MAX_ACCEPT_BATCH: usize = 1024;
+const MAX_RESOLVED_ADDRESSES: usize = 256;
+const DEFAULT_TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_TCP_CONNECT_TIMEOUT_MS: i64 = 300_000;
 
 fn expect_string(value: &Value) -> Result<String, RuntimeError> {
     value.as_string_value().ok_or(RuntimeError::TypeError)
@@ -89,6 +92,51 @@ fn expect_buffer_size(value: &Value) -> Result<usize, RuntimeError> {
     let size = usize::try_from(*size).map_err(|_| RuntimeError::TypeError)?;
     validate_network_buffer_size(size)?;
     Ok(size)
+}
+
+/// Allocate un tampon de réception sans utiliser l'allocation infallible de `vec!`.
+/// La taille reste bornée par `MAX_NETWORK_BUFFER`, comme les données émises.
+fn allocate_receive_buffer(size: usize) -> Result<Vec<u8>, RuntimeError> {
+    validate_network_buffer_size(size)?;
+
+    let mut buffer = Vec::new();
+    buffer.try_reserve_exact(size).map_err(|error| {
+        RuntimeError::ModuleError(format!("net: cannot allocate receive buffer: {error}"))
+    })?;
+    buffer.resize(size, 0);
+    Ok(buffer)
+}
+
+/// Convert a resolver iterator into a bounded list of socket addresses.
+///
+/// DNS results are supplied by the operating system, so do not `collect()`
+/// them into an unbounded allocation. Allocation failures become Kastel
+/// runtime errors and an unexpectedly large answer is rejected explicitly.
+fn resolved_addresses_value(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    operation: &str,
+) -> Result<Value, RuntimeError> {
+    let mut values = Vec::new();
+
+    for address in addresses {
+        if values.len() >= MAX_RESOLVED_ADDRESSES {
+            return Err(RuntimeError::ModuleError(format!(
+                "net: {operation} returned more than {MAX_RESOLVED_ADDRESSES} addresses"
+            )));
+        }
+
+        if values.len() == values.capacity() {
+            values.try_reserve(1).map_err(|error| {
+                RuntimeError::ModuleError(format!(
+                    "net: cannot allocate {operation} address results: {error}"
+                ))
+            })?;
+        }
+
+        values.push(Value::new_network(NetworkState::socket_addr(address)));
+    }
+
+    Ok(Value::new_array(values))
 }
 
 fn expect_bytes(value: &Value) -> Result<Vec<u8>, RuntimeError> {
@@ -173,6 +221,52 @@ fn network_error(operation: &'static str, error: std::io::Error) -> RuntimeError
         kind: io_error_kind_name(error.kind()),
         message: error.to_string(),
     }
+}
+
+/// Connect to one of a bounded set of resolved addresses under one shared deadline.
+/// DNS lookup itself is performed by the OS resolver and is not covered by this deadline.
+fn connect_addresses_with_timeout(
+    addresses: impl IntoIterator<Item = SocketAddr>,
+    timeout: Duration,
+    operation: &'static str,
+) -> Result<TcpStream, RuntimeError> {
+    let deadline = Instant::now() + timeout;
+    let mut last_error = None;
+    let mut attempted = 0usize;
+
+    for address in addresses {
+        if attempted >= MAX_RESOLVED_ADDRESSES {
+            return Err(RuntimeError::ModuleError(format!(
+                "net: {operation} resolved more than {MAX_RESOLVED_ADDRESSES} addresses"
+            )));
+        }
+        attempted += 1;
+
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            last_error = Some(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "TCP connection deadline expired",
+            ));
+            break;
+        }
+
+        match TcpStream::connect_timeout(&address, remaining) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => {
+                let timed_out = error.kind() == io::ErrorKind::TimedOut;
+                last_error = Some(error);
+                if timed_out || Instant::now() >= deadline {
+                    break;
+                }
+            }
+        }
+    }
+
+    let error = last_error.unwrap_or_else(|| {
+        io::Error::new(io::ErrorKind::AddrNotAvailable, "no address resolved")
+    });
+    Err(network_error(operation, error))
 }
 
 fn network_method_operation(name: &str) -> &'static str {
@@ -502,11 +596,9 @@ pub fn native_resolve(args: &[Value]) -> Result<Value, RuntimeError> {
     let port = expect_port(&args[1])?;
     let addresses = (host.as_str(), port)
         .to_socket_addrs()
-        .map_err(|error| network_error("resolve", error))?
-        .map(|address| Value::new_network(NetworkState::socket_addr(address)))
-        .collect();
+        .map_err(|error| network_error("resolve", error))?;
 
-    Ok(Value::new_array(addresses))
+    resolved_addresses_value(addresses, "resolve")
 }
 
 pub fn native_resolve_addr(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -520,11 +612,9 @@ pub fn native_resolve_addr(args: &[Value]) -> Result<Value, RuntimeError> {
     let value = expect_string(&args[0])?;
     let addresses = value
         .to_socket_addrs()
-        .map_err(|error| network_error("resolve_addr", error))?
-        .map(|address| Value::new_network(NetworkState::socket_addr(address)))
-        .collect();
+        .map_err(|error| network_error("resolve_addr", error))?;
 
-    Ok(Value::new_array(addresses))
+    resolved_addresses_value(addresses, "resolve_addr")
 }
 
 pub fn native_tcp_connect(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -537,8 +627,14 @@ pub fn native_tcp_connect(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let host = expect_string(&args[0])?;
     let port = expect_port(&args[1])?;
-    let stream = TcpStream::connect((host.as_str(), port))
-        .map_err(|error| network_error("tcp_connect", error))?;
+    let addresses = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|error| network_error("tcp_connect_resolve", error))?;
+    let stream = connect_addresses_with_timeout(
+        addresses,
+        DEFAULT_TCP_CONNECT_TIMEOUT,
+        "tcp_connect",
+    )?;
 
     stream
         .set_nonblocking(true)
@@ -556,8 +652,11 @@ pub fn native_tcp_connect_addr(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let address = expect_socket_addr(&args[0])?;
-    let stream = TcpStream::connect(address)
-        .map_err(|error| network_error("tcp_connect_addr", error))?;
+    let stream = connect_addresses_with_timeout(
+        std::iter::once(address),
+        DEFAULT_TCP_CONNECT_TIMEOUT,
+        "tcp_connect_addr",
+    )?;
     stream
         .set_nonblocking(true)
         .map_err(|error| network_error("tcp_connect_addr", error))?;
@@ -574,12 +673,15 @@ pub fn native_tcp_connect_timeout(args: &[Value]) -> Result<Value, RuntimeError>
 
     let address = expect_socket_addr(&args[0])?;
     let timeout_ms = expect_i64(&args[1])?;
-    if timeout_ms < 0 {
+    if !(1..=MAX_TCP_CONNECT_TIMEOUT_MS).contains(&timeout_ms) {
         return Err(RuntimeError::TypeError);
     }
 
-    let stream = TcpStream::connect_timeout(&address, Duration::from_millis(timeout_ms as u64))
-        .map_err(|error| network_error("tcp_connect_timeout", error))?;
+    let stream = connect_addresses_with_timeout(
+        std::iter::once(address),
+        Duration::from_millis(timeout_ms as u64),
+        "tcp_connect_timeout",
+    )?;
     stream
         .set_nonblocking(true)
         .map_err(|error| network_error("tcp_connect_timeout", error))?;
@@ -678,7 +780,7 @@ fn tcp_stream_method(
                 return Ok(Value::new_some(Value::new_array(Vec::new())));
             }
 
-            let mut buffer = vec![0u8; size];
+            let mut buffer = allocate_receive_buffer(size)?;
             let result = if name == "read" {
                 stream.read(&mut buffer)
             } else {
@@ -990,6 +1092,13 @@ fn tcp_listener_method(
             };
             let listener = socket.as_ref().ok_or_else(closed_error)?;
             let mut connections = Vec::new();
+            // Réserver avant d'accepter des connexions évite une allocation
+            // de la liste après que des connexions ont déjà été consommées.
+            connections.try_reserve_exact(max as usize).map_err(|error| {
+                RuntimeError::ModuleError(format!(
+                    "net: cannot allocate accepted-connection batch: {error}"
+                ))
+            })?;
 
             for _ in 0..max {
                 match listener.accept() {
@@ -1184,7 +1293,7 @@ fn udp_socket_method(
                 return Err(RuntimeError::TypeError);
             };
             let socket = socket.as_mut().ok_or_else(closed_error)?;
-            let mut buffer = vec![0u8; size];
+            let mut buffer = allocate_receive_buffer(size)?;
 
             match socket.recv_from(&mut buffer) {
                 Ok((received, address)) => {
@@ -1214,7 +1323,7 @@ fn udp_socket_method(
                 return Err(RuntimeError::TypeError);
             };
             let socket = socket.as_mut().ok_or_else(closed_error)?;
-            let mut buffer = vec![0u8; size];
+            let mut buffer = allocate_receive_buffer(size)?;
             match socket.peek_from(&mut buffer) {
                 Ok((received, address)) => Ok(Value::new_some(Value::new_tuple(vec![
                     bytes_value(&buffer[..received])?,
@@ -1278,7 +1387,7 @@ fn udp_socket_method(
                     return Err(RuntimeError::TypeError);
                 };
                 let socket = socket.as_ref().ok_or_else(closed_error)?;
-                let mut buffer = vec![0u8; size];
+                let mut buffer = allocate_receive_buffer(size)?;
                 let result = if name == "recv" {
                     socket.recv(&mut buffer)
                 } else {
@@ -2045,6 +2154,33 @@ mod tests {
     }
 
     #[test]
+    fn resolver_results_are_bounded_and_reservation_is_checked() {
+        let address = SocketAddr::from(([127, 0, 0, 1], 8080));
+        let result = resolved_addresses_value([address, address], "resolve").unwrap();
+        let Value::Object(handle) = result else {
+            panic!("resolve doit retourner une liste");
+        };
+        assert!(matches!(&*handle.borrow(), Object::Array(values) if values.len() == 2));
+
+        let excessive = std::iter::repeat(address).take(MAX_RESOLVED_ADDRESSES + 1);
+        assert!(matches!(
+            resolved_addresses_value(excessive, "resolve"),
+            Err(RuntimeError::ModuleError(message))
+                if message.contains("more than 256 addresses")
+        ));
+    }
+
+    #[test]
+    fn receive_buffers_are_zero_initialized_and_bounded() {
+        assert_eq!(allocate_receive_buffer(0).unwrap(), Vec::<u8>::new());
+        assert_eq!(allocate_receive_buffer(3).unwrap(), vec![0, 0, 0]);
+        assert!(matches!(
+            allocate_receive_buffer(MAX_NETWORK_BUFFER + 1),
+            Err(RuntimeError::ModuleError(_))
+        ));
+    }
+
+    #[test]
     fn network_buffer_limit_is_shared_by_send_and_receive_paths() {
         assert!(validate_network_buffer_size(MAX_NETWORK_BUFFER).is_ok());
         assert!(matches!(
@@ -2260,6 +2396,39 @@ mod tests {
 
         dispatch_method("close", std::slice::from_ref(&sender)).unwrap();
         dispatch_method("close", std::slice::from_ref(&receiver)).unwrap();
+    }
+
+    #[test]
+    fn tcp_connect_timeout_rejects_zero_negative_and_excessive_values() {
+        let address = native_socket_addr_parse(&[string("127.0.0.1:1")]).unwrap();
+        for timeout in [0, -1, MAX_TCP_CONNECT_TIMEOUT_MS + 1] {
+            assert!(matches!(
+                native_tcp_connect_timeout(&[address.clone(), int(timeout)]),
+                Err(RuntimeError::TypeError)
+            ));
+        }
+    }
+
+    #[test]
+    fn tcp_connect_by_host_uses_bounded_connect_path() {
+        let listener = native_tcp_listen(&[string("127.0.0.1"), int(0)]).unwrap();
+        let local = dispatch_method("local_socket_addr", std::slice::from_ref(&listener))
+            .unwrap()
+            .unwrap();
+        let port = dispatch_method("port", std::slice::from_ref(&local))
+            .unwrap()
+            .unwrap();
+        let client = native_tcp_connect(&[string("127.0.0.1"), port]).unwrap();
+
+        assert_eq!(
+            dispatch_method("is_nonblocking", std::slice::from_ref(&client))
+                .unwrap()
+                .unwrap(),
+            Value::Boolean(true)
+        );
+
+        dispatch_method("close", std::slice::from_ref(&client)).unwrap();
+        dispatch_method("close", std::slice::from_ref(&listener)).unwrap();
     }
 
     #[test]

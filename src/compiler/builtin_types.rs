@@ -39,6 +39,8 @@ pub enum NativeCallBehavior {
     ChannelConstructor,
     /// `range(...)` retourne toujours le type statique `Range`.
     RangeConstructor,
+    /// `process_run(...)` accepte un délai optionnel en millisecondes.
+    ProcessRun,
 }
 
 /// Cardinalité d'appel d'une fonction native ou intrinsèque.
@@ -613,7 +615,7 @@ fn build_specs() -> Vec<NativeSpec> {
     // Processus externes. Le second argument accepte Array<str> ou Tuple<str>
     // au runtime ; Dynamic représente correctement cette surface polymorphe
     // tant que Kastel ne possède pas de type séquence commun.
-    specs.push(runtime(
+    specs.push(runtime_with_behavior(
         "process_run",
         function(
             &[Str, Dynamic],
@@ -624,6 +626,8 @@ fn build_specs() -> Vec<NativeSpec> {
                 ("success".into(), Bool),
             ]),
         ),
+        Arity::Range { min: 2, max: 3 },
+        NativeCallBehavior::ProcessRun,
     ));
 
     specs
@@ -761,6 +765,7 @@ mod tests {
         assert_eq!(arity("spawn"), Some(Arity::AtLeast(1)));
         assert_eq!(arity("select"), Some(Arity::Range { min: 1, max: 2 }));
         assert_eq!(arity("channel"), Some(Arity::Range { min: 0, max: 1 }));
+        assert_eq!(arity("process_run"), Some(Arity::Range { min: 2, max: 3 }));
 
         assert!(!Arity::Range { min: 1, max: 3 }.accepts(0));
         assert!(Arity::Range { min: 1, max: 3 }.accepts(2));

@@ -21,7 +21,6 @@
 //! silencieusement incorrect.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 use crate::{
     error::runtime_error::RuntimeError,
@@ -29,6 +28,48 @@ use crate::{
     runtime::object::Object,
     runtime::value::{ContainerGuard, MAX_JSON_DEPTH, Value},
 };
+
+/// Limite commune à l'entrée et à la sortie JSON (16 Mio d'octets UTF-8).
+const MAX_JSON_TEXT_BYTES: usize = 16 * 1024 * 1024;
+/// Nombre maximal de valeurs JSON décodées, hors noms de clés.
+const MAX_JSON_VALUES: usize = 250_000;
+
+fn json_limit_error(operation: &str, limit: usize) -> RuntimeError {
+    RuntimeError::ModuleError(format!(
+        "json.{operation}: limite dépassée ({limit} octets maximum)"
+    ))
+}
+
+fn allocation_error(operation: &str) -> RuntimeError {
+    RuntimeError::ModuleError(format!("json.{operation}: mémoire insuffisante"))
+}
+
+fn append_bounded(
+    out: &mut String,
+    fragment: &str,
+    limit: usize,
+    operation: &str,
+) -> Result<(), RuntimeError> {
+    let new_len = out
+        .len()
+        .checked_add(fragment.len())
+        .filter(|length| *length <= limit)
+        .ok_or_else(|| json_limit_error(operation, limit))?;
+    let additional = new_len - out.len();
+    out.try_reserve(additional)
+        .map_err(|_| allocation_error(operation))?;
+    out.push_str(fragment);
+    Ok(())
+}
+
+fn append_output(out: &mut String, fragment: &str) -> Result<(), RuntimeError> {
+    append_bounded(out, fragment, MAX_JSON_TEXT_BYTES, "encode")
+}
+
+fn append_output_char(out: &mut String, value: char) -> Result<(), RuntimeError> {
+    let mut encoded = [0_u8; 4];
+    append_output(out, value.encode_utf8(&mut encoded))
+}
 
 // ====================================================================
 // ENCODE
@@ -51,33 +92,22 @@ pub fn native_json_encode(args: &[Value]) -> Result<Value, RuntimeError> {
 
 fn encode_value(value: &Value, out: &mut String) -> Result<(), RuntimeError> {
     match value {
-        Value::Integer(n) => {
-            let _ = write!(out, "{n}");
-            Ok(())
-        }
+        Value::Integer(n) => append_output(out, &n.to_string()),
 
         Value::Float(f) => {
             if f.is_finite() {
-                let _ = write!(out, "{f}");
+                append_output(out, &f.to_string())
             } else {
                 // JSON n'a pas NaN/Infinity : null est le repli le
                 // plus courant (même comportement que JSON.stringify
                 // en JavaScript).
-                out.push_str("null");
+                append_output(out, "null")
             }
-
-            Ok(())
         }
 
-        Value::Boolean(b) => {
-            out.push_str(if *b { "true" } else { "false" });
-            Ok(())
-        }
+        Value::Boolean(b) => append_output(out, if *b { "true" } else { "false" }),
 
-        Value::None => {
-            out.push_str("null");
-            Ok(())
-        }
+        Value::None => append_output(out, "null"),
 
         Value::Object(handle) => encode_object(handle, out),
 
@@ -100,127 +130,110 @@ fn encode_object(handle: &Gc<Object>, out: &mut String) -> Result<(), RuntimeErr
     };
 
     match &*handle.borrow() {
-        Object::String(text) => {
-            encode_string(text, out);
-            Ok(())
-        }
+        Object::String(text) => encode_string(text, out),
 
         Object::Array(items) => {
-            out.push('[');
-
+            append_output_char(out, '[')?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    append_output_char(out, ',')?;
                 }
-
                 encode_value(item, out)?;
             }
-
-            out.push(']');
-
-            Ok(())
+            append_output_char(out, ']')
         }
 
         Object::Tuple(items) => {
-            out.push('[');
-
+            append_output_char(out, '[')?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    append_output_char(out, ',')?;
                 }
-
                 encode_value(item, out)?;
             }
-
-            out.push(']');
-
-            Ok(())
+            append_output_char(out, ']')
         }
 
         // Un ensemble devient un tableau JSON (ordre non garanti).
         Object::Set(items) => {
-            out.push('[');
-
+            append_output_char(out, '[')?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    append_output_char(out, ',')?;
                 }
-
                 encode_value(item, out)?;
             }
-
-            out.push(']');
-
-            Ok(())
+            append_output_char(out, ']')
         }
 
         // Un record devient un objet JSON (noms de champs -> clés).
         Object::Record(fields) => {
-            out.push('{');
-
+            append_output_char(out, '{')?;
             for (index, (name, value)) in fields.iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    append_output_char(out, ',')?;
                 }
-
-                encode_string(name, out);
-                out.push(':');
-
+                encode_string(name, out)?;
+                append_output_char(out, ':')?;
                 encode_value(value, out)?;
             }
-
-            out.push('}');
-
-            Ok(())
+            append_output_char(out, '}')
         }
 
         Object::Dict(pairs) => {
-            out.push('{');
-
+            append_output_char(out, '{')?;
             for (index, (key, value)) in pairs.iter().enumerate() {
                 if index > 0 {
-                    out.push(',');
+                    append_output_char(out, ',')?;
                 }
-
-                let key_string = key.as_string_value().ok_or_else(|| {
-                    RuntimeError::ModuleError(
-                        "json.encode: les clés de dict doivent être des chaînes".to_string(),
-                    )
-                })?;
-
-                encode_string(&key_string, out);
-                out.push(':');
-
+                encode_dict_key(key, out)?;
+                append_output_char(out, ':')?;
                 encode_value(value, out)?;
             }
-
-            out.push('}');
-
-            Ok(())
+            append_output_char(out, '}')
         }
 
         _ => Err(unsupported_encode_type()),
     }
 }
 
-fn encode_string(value: &str, out: &mut String) {
-    out.push('"');
+fn encode_dict_key(key: &Value, out: &mut String) -> Result<(), RuntimeError> {
+    let handle = match key {
+        Value::Object(handle) => handle,
+        _ => {
+            return Err(RuntimeError::ModuleError(
+                "json.encode: les clés de dict doivent être des chaînes".to_string(),
+            ));
+        }
+    };
+    let object = handle.borrow();
+    match &*object {
+        Object::String(text) => encode_string(text, out),
+        _ => Err(RuntimeError::ModuleError(
+            "json.encode: les clés de dict doivent être des chaînes".to_string(),
+        )),
+    }
+}
+
+fn encode_string(value: &str, out: &mut String) -> Result<(), RuntimeError> {
+    append_output_char(out, '"')?;
 
     for c in value.chars() {
         match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
+            '"' => append_output(out, "\\\"")?,
+            '\\' => append_output(out, "\\\\")?,
+            '\n' => append_output(out, "\\n")?,
+            '\r' => append_output(out, "\\r")?,
+            '\t' => append_output(out, "\\t")?,
             c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
+                let escaped = format!("\\u{:04x}", c as u32);
+                append_output(out, &escaped)?;
             }
-            c => out.push(c),
+            c => append_output_char(out, c)?,
         }
     }
 
-    out.push('"');
+    append_output_char(out, '"')
 }
 
 fn unsupported_encode_type() -> RuntimeError {
@@ -243,12 +256,35 @@ pub fn native_json_decode(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    let text = args[0].as_string_value().ok_or(RuntimeError::TypeError)?;
+    // Évite de cloner une chaîne non fiable avant d'en vérifier la taille.
+    let chars = {
+        let handle = match &args[0] {
+            Value::Object(handle) => handle,
+            _ => return Err(RuntimeError::TypeError),
+        };
+        let object = handle.borrow();
+        let text = match &*object {
+            Object::String(text) => text,
+            _ => return Err(RuntimeError::TypeError),
+        };
+
+        if text.len() > MAX_JSON_TEXT_BYTES {
+            return Err(json_limit_error("decode", MAX_JSON_TEXT_BYTES));
+        }
+
+        let mut chars = Vec::new();
+        chars
+            .try_reserve_exact(text.chars().count())
+            .map_err(|_| allocation_error("decode"))?;
+        chars.extend(text.chars());
+        chars
+    };
 
     let mut parser = JsonParser {
-        chars: text.chars().collect(),
+        chars,
         pos: 0,
         depth: 0,
+        values_seen: 0,
     };
 
     let value = parser.parse_value()?;
@@ -262,12 +298,28 @@ pub fn native_json_decode(args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(value)
 }
 
+fn push_decoded_char(out: &mut String, character: char) -> Result<(), RuntimeError> {
+    let mut encoded = [0_u8; 4];
+    let fragment = character.encode_utf8(&mut encoded);
+    let new_len = out
+        .len()
+        .checked_add(fragment.len())
+        .filter(|length| *length <= MAX_JSON_TEXT_BYTES)
+        .ok_or_else(|| json_limit_error("decode", MAX_JSON_TEXT_BYTES))?;
+    out.try_reserve(new_len - out.len())
+        .map_err(|_| allocation_error("decode"))?;
+    out.push(character);
+    Ok(())
+}
+
 struct JsonParser {
     chars: Vec<char>,
     pos: usize,
 
     /// Profondeur d'imbrication courante (limitée par `MAX_JSON_DEPTH`).
     depth: usize,
+    /// Valeurs déjà analysées, pour borner le nombre de petites allocations.
+    values_seen: usize,
 }
 
 impl JsonParser {
@@ -305,6 +357,11 @@ impl JsonParser {
 
     fn parse_value(&mut self) -> Result<Value, RuntimeError> {
         self.skip_whitespace();
+
+        if self.values_seen >= MAX_JSON_VALUES {
+            return Err(self.error("nombre maximal de valeurs JSON dépassé"));
+        }
+        self.values_seen += 1;
 
         match self.peek() {
             Some(opening @ ('{' | '[')) => {
@@ -352,7 +409,9 @@ impl JsonParser {
             self.expect(':')?;
 
             let value = self.parse_value()?;
-
+            pairs
+                .try_reserve(1)
+                .map_err(|_| allocation_error("decode"))?;
             pairs.push((Value::new_string(key), value));
 
             self.skip_whitespace();
@@ -380,7 +439,9 @@ impl JsonParser {
 
         loop {
             let value = self.parse_value()?;
-
+            items
+                .try_reserve(1)
+                .map_err(|_| allocation_error("decode"))?;
             items.push(value);
 
             self.skip_whitespace();
@@ -406,14 +467,14 @@ impl JsonParser {
                 Some('"') => break,
 
                 Some('\\') => match self.advance() {
-                    Some('"') => result.push('"'),
-                    Some('\\') => result.push('\\'),
-                    Some('/') => result.push('/'),
-                    Some('b') => result.push('\u{8}'),
-                    Some('f') => result.push('\u{c}'),
-                    Some('n') => result.push('\n'),
-                    Some('r') => result.push('\r'),
-                    Some('t') => result.push('\t'),
+                    Some('"') => push_decoded_char(&mut result, '"')?,
+                    Some('\\') => push_decoded_char(&mut result, '\\')?,
+                    Some('/') => push_decoded_char(&mut result, '/')?,
+                    Some('b') => push_decoded_char(&mut result, '\u{8}')?,
+                    Some('f') => push_decoded_char(&mut result, '\u{c}')?,
+                    Some('n') => push_decoded_char(&mut result, '\n')?,
+                    Some('r') => push_decoded_char(&mut result, '\r')?,
+                    Some('t') => push_decoded_char(&mut result, '\t')?,
                     Some('u') => {
                         let mut code: u32 = 0;
 
@@ -428,7 +489,7 @@ impl JsonParser {
 
                         let character = char::from_u32(code)
                             .ok_or_else(|| self.error("code Unicode invalide"))?;
-                        result.push(character);
+                        push_decoded_char(&mut result, character)?;
                     }
                     _ => return Err(self.error("échappement invalide")),
                 },
@@ -437,7 +498,7 @@ impl JsonParser {
                     return Err(self.error("caractère de contrôle non échappé dans une chaîne"));
                 }
 
-                Some(c) => result.push(c),
+                Some(c) => push_decoded_char(&mut result, c)?,
             }
         }
 
@@ -521,7 +582,12 @@ impl JsonParser {
             }
         }
 
-        let text: String = self.chars[start..self.pos].iter().collect();
+        let mut text = String::new();
+        text.try_reserve_exact(self.pos - start)
+            .map_err(|_| allocation_error("decode"))?;
+        for character in &self.chars[start..self.pos] {
+            text.push(*character);
+        }
 
         if is_float {
             text.parse::<f64>()
@@ -603,6 +669,35 @@ mod tests {
     fn json_rejects_unescaped_control_characters_and_trailing_data() {
         assert!(native_json_decode(&[string("\"bad\nstring\"")]).is_err());
         assert!(native_json_decode(&[string("true false")]).is_err());
+    }
+
+    #[test]
+    fn json_decode_rejects_input_over_the_byte_limit() {
+        let oversized = "x".repeat(MAX_JSON_TEXT_BYTES + 1);
+        let error = native_json_decode(&[string(&oversized)]).unwrap_err();
+        assert!(format!("{error}").contains("json.decode"));
+        assert!(format!("{error}").contains("limite dépassée"));
+    }
+
+    #[test]
+    fn json_decode_limits_total_value_count() {
+        let mut input = String::from("[");
+        input.push_str(&"null,".repeat(MAX_JSON_VALUES));
+        input.push_str("null]");
+        assert!(native_json_decode(&[string(&input)]).is_err());
+    }
+
+    #[test]
+    fn json_encode_rejects_output_over_the_byte_limit() {
+        let oversized = Value::new_string("x".repeat(MAX_JSON_TEXT_BYTES));
+        assert!(native_json_encode(&[oversized]).is_err());
+    }
+
+    #[test]
+    fn bounded_json_output_rejects_a_fragment_before_appending_it() {
+        let mut output = String::from("123");
+        assert!(append_bounded(&mut output, "4", 3, "encode").is_err());
+        assert_eq!(output, "123");
     }
 
     #[test]

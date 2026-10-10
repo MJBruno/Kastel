@@ -1,5 +1,8 @@
 // std/fs.ks
 // API officielle du système de fichiers. Les erreurs récupérables sont des Result.
+// Les lectures complètes sont limitées à 16 Mio ; read_lines limite aussi
+// le nombre de lignes à 1 000 000. Utiliser std.io.buf_reader pour traiter
+// des fichiers plus volumineux par blocs.
 
 export type FileMetadata = {
     size: int,

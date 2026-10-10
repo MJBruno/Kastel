@@ -5,15 +5,125 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{Read as IoRead, Seek as IoSeek, SeekFrom as IoSeekFrom, Write as IoWrite};
+use std::io::{self, Read as IoRead, Seek as IoSeek, SeekFrom as IoSeekFrom, Write as IoWrite};
 use std::path::Path;
 
 use crate::{
     error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value,
 };
 
+const MAX_FILE_READ_SIZE: usize = 16 * 1024 * 1024;
+const MAX_FILE_LINES: usize = 1_000_000;
+const MAX_DIRECTORY_ENTRIES: usize = 100_000;
+
 fn expect_string(value: &Value) -> Result<String, RuntimeError> {
     value.as_string_value().ok_or(RuntimeError::TypeError)
+}
+
+/// Reads at most `limit` bytes and reports oversized inputs without building
+/// an unbounded `Vec`. One extra byte is probed to distinguish an exact-limit
+/// file from an oversized one.
+fn read_bounded<R: IoRead>(reader: &mut R, limit: usize) -> io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut chunk = [0_u8; 8192];
+
+    loop {
+        let remaining = limit.saturating_sub(output.len());
+        let request = remaining.saturating_add(1).min(chunk.len());
+        let count = match reader.read(&mut chunk[..request]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            return Ok(output);
+        }
+        if count > remaining {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("file content exceeds the {limit}-byte read limit"),
+            ));
+        }
+
+        output.try_reserve(count).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::Other,
+                format!("cannot reserve file read buffer: {error}"),
+            )
+        })?;
+        output.extend_from_slice(&chunk[..count]);
+    }
+}
+
+fn read_file_bounded(path: &str, operation: &str) -> Result<Vec<u8>, RuntimeError> {
+    let mut file = fs::File::open(path).map_err(|error| io_error(operation, path, error))?;
+    read_bounded(&mut file, MAX_FILE_READ_SIZE)
+        .map_err(|error| io_error(operation, path, error))
+}
+
+fn read_file_text(path: &str, operation: &str) -> Result<String, RuntimeError> {
+    let bytes = read_file_bounded(path, operation)?;
+    String::from_utf8(bytes).map_err(|error| {
+        io_error(
+            operation,
+            path,
+            io::Error::new(io::ErrorKind::InvalidData, error),
+        )
+    })
+}
+
+fn checked_directory_name_total(
+    entry_count: usize,
+    total_name_bytes: usize,
+    next_name_bytes: usize,
+) -> Result<usize, RuntimeError> {
+    if entry_count >= MAX_DIRECTORY_ENTRIES {
+        return Err(RuntimeError::ModuleError(format!(
+            "file.read_dir: entry count exceeds the {MAX_DIRECTORY_ENTRIES}-entry limit"
+        )));
+    }
+
+    let total = total_name_bytes
+        .checked_add(next_name_bytes)
+        .ok_or_else(|| {
+            RuntimeError::ModuleError("file.read_dir: total entry-name size overflow".into())
+        })?;
+    if total > MAX_FILE_READ_SIZE {
+        return Err(RuntimeError::ModuleError(format!(
+            "file.read_dir: entry names exceed the {MAX_FILE_READ_SIZE}-byte total limit"
+        )));
+    }
+
+    Ok(total)
+}
+
+fn push_directory_entry(
+    entries: &mut Vec<Value>,
+    name: &str,
+    total_name_bytes: &mut usize,
+    path: &str,
+) -> Result<(), RuntimeError> {
+    let updated_total =
+        checked_directory_name_total(entries.len(), *total_name_bytes, name.len())?;
+
+    if entries.len() == entries.capacity() {
+        entries.try_reserve(1).map_err(|error| {
+            RuntimeError::ModuleError(format!(
+                "file.read_dir: {path}: cannot allocate directory entry list: {error}"
+            ))
+        })?;
+    }
+
+    let mut owned_name = String::new();
+    owned_name.try_reserve_exact(name.len()).map_err(|error| {
+        RuntimeError::ModuleError(format!(
+            "file.read_dir: {path}: cannot allocate entry name: {error}"
+        ))
+    })?;
+    owned_name.push_str(name);
+
+    entries.push(Value::new_string(owned_name));
+    *total_name_bytes = updated_total;
+    Ok(())
 }
 
 fn io_error(operation: &str, path: &str, error: std::io::Error) -> RuntimeError {
@@ -30,22 +140,32 @@ fn expect_byte_list(value: &Value) -> Result<Vec<u8>, RuntimeError> {
         return Err(RuntimeError::TypeError);
     };
 
-    elements
-        .iter()
-        .map(|value| match value {
-            Value::Integer(byte) if (0..=255).contains(byte) => Ok(*byte as u8),
-            _ => Err(RuntimeError::TypeError),
-        })
-        .collect()
+    if elements.len() > MAX_FILE_READ_SIZE {
+        return Err(RuntimeError::ModuleError(format!(
+            "file: byte list exceeds the {MAX_FILE_READ_SIZE}-element limit"
+        )));
+    }
+
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(elements.len()).map_err(|error| {
+        RuntimeError::ModuleError(format!("file: cannot allocate byte buffer: {error}"))
+    })?;
+    for value in elements {
+        match value {
+            Value::Integer(byte) if (0..=255).contains(byte) => bytes.push(*byte as u8),
+            _ => return Err(RuntimeError::TypeError),
+        }
+    }
+    Ok(bytes)
 }
 
-fn bytes_value(bytes: Vec<u8>) -> Value {
-    Value::new_array(
-        bytes
-            .into_iter()
-            .map(|byte| Value::Integer(i64::from(byte)))
-            .collect(),
-    )
+fn bytes_value(bytes: Vec<u8>) -> Result<Value, RuntimeError> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(bytes.len()).map_err(|error| {
+        RuntimeError::ModuleError(format!("file: cannot allocate byte list: {error}"))
+    })?;
+    values.extend(bytes.into_iter().map(|byte| Value::Integer(i64::from(byte))));
+    Ok(Value::new_array(values))
 }
 
 pub fn native_file_read(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -57,7 +177,7 @@ pub fn native_file_read(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    let content = fs::read_to_string(&path).map_err(|error| io_error("read", &path, error))?;
+    let content = read_file_text(&path, "read")?;
 
     Ok(Value::new_string(content))
 }
@@ -71,13 +191,21 @@ pub fn native_file_read_lines(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    let content =
-        fs::read_to_string(&path).map_err(|error| io_error("read_lines", &path, error))?;
+    let content = read_file_text(&path, "read_lines")?;
+    let line_count = content.lines().count();
+    if line_count > MAX_FILE_LINES {
+        return Err(RuntimeError::ModuleError(format!(
+            "file.read_lines: {path}: line count exceeds the {MAX_FILE_LINES}-line limit"
+        )));
+    }
 
-    let lines = content
-        .lines()
-        .map(|line| Value::new_string(line.to_string()))
-        .collect::<Vec<_>>();
+    let mut lines = Vec::new();
+    lines.try_reserve_exact(line_count).map_err(|error| {
+        RuntimeError::ModuleError(format!(
+            "file.read_lines: {path}: cannot allocate line list: {error}"
+        ))
+    })?;
+    lines.extend(content.lines().map(|line| Value::new_string(line.to_string())));
 
     Ok(Value::new_array(lines))
 }
@@ -91,9 +219,9 @@ pub fn native_file_read_bytes(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    let bytes = fs::read(&path).map_err(|error| io_error("read_bytes", &path, error))?;
+    let bytes = read_file_bounded(&path, "read_bytes")?;
 
-    Ok(bytes_value(bytes))
+    bytes_value(bytes)
 }
 
 pub fn native_file_write(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -346,15 +474,15 @@ pub fn native_file_read_dir(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    let mut entries = fs::read_dir(&path)
-        .map_err(|error| io_error("read_dir", &path, error))?
-        .map(|entry| {
-            let entry = entry.map_err(|error| io_error("read_dir", &path, error))?;
-            Ok(Value::new_string(
-                entry.file_name().to_string_lossy().into_owned(),
-            ))
-        })
-        .collect::<Result<Vec<_>, RuntimeError>>()?;
+    let mut entries = Vec::new();
+    let mut total_name_bytes = 0usize;
+
+    for entry in fs::read_dir(&path).map_err(|error| io_error("read_dir", &path, error))? {
+        let entry = entry.map_err(|error| io_error("read_dir", &path, error))?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        push_directory_entry(&mut entries, &name, &mut total_name_bytes, &path)?;
+    }
 
     entries.sort_by(|left, right| left.to_string().cmp(&right.to_string()));
 
@@ -365,7 +493,7 @@ pub fn native_file_read_dir(args: &[Value]) -> Result<Value, RuntimeError> {
 // HANDLES PERSISTANTS : File / OpenOptions
 // ====================================================================
 
-const MAX_READ_CHUNK: usize = 16 * 1024 * 1024;
+const MAX_READ_CHUNK: usize = MAX_FILE_READ_SIZE;
 
 fn file_handle(
     value: &Value,
@@ -496,10 +624,17 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             }
             let path = state.path.clone();
             let file = state.file.as_mut().ok_or_else(|| closed_file_error("read", &path))?;
-            let mut buffer = vec![0u8; requested];
+            let mut buffer = Vec::new();
+            buffer.try_reserve_exact(requested).map_err(|error| {
+                RuntimeError::ModuleError(format!(
+                    "io.File.read: {}: cannot allocate read buffer: {error}",
+                    path.display()
+                ))
+            })?;
+            buffer.resize(requested, 0);
             let count = file.read(&mut buffer).map_err(|error| handle_io_error("read", &path, error))?;
             buffer.truncate(count);
-            Ok(Some(bytes_value(buffer)))
+            Ok(Some(bytes_value(buffer)?))
         }
         "read_to_end" => {
             method_arity(args, 0)?;
@@ -511,9 +646,9 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             }
             let path = state.path.clone();
             let file = state.file.as_mut().ok_or_else(|| closed_file_error("read_to_end", &path))?;
-            let mut buffer = Vec::new();
-            file.read_to_end(&mut buffer).map_err(|error| handle_io_error("read_to_end", &path, error))?;
-            Ok(Some(bytes_value(buffer)))
+            let buffer = read_bounded(file, MAX_READ_CHUNK)
+                .map_err(|error| handle_io_error("read_to_end", &path, error))?;
+            Ok(Some(bytes_value(buffer)?))
         }
         "read_to_string" => {
             method_arity(args, 0)?;
@@ -525,8 +660,15 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             }
             let path = state.path.clone();
             let file = state.file.as_mut().ok_or_else(|| closed_file_error("read_to_string", &path))?;
-            let mut buffer = String::new();
-            file.read_to_string(&mut buffer).map_err(|error| handle_io_error("read_to_string", &path, error))?;
+            let bytes = read_bounded(file, MAX_READ_CHUNK)
+                .map_err(|error| handle_io_error("read_to_string", &path, error))?;
+            let buffer = String::from_utf8(bytes).map_err(|error| {
+                handle_io_error(
+                    "read_to_string",
+                    &path,
+                    io::Error::new(io::ErrorKind::InvalidData, error),
+                )
+            })?;
             Ok(Some(Value::new_string(buffer)))
         }
         "write" | "write_all" => {
@@ -697,6 +839,41 @@ mod tests {
 
     fn bytes(values: &[i64]) -> Value {
         Value::new_array(values.iter().copied().map(Value::Integer).collect())
+    }
+
+    #[test]
+    fn bounded_read_accepts_exact_limit_and_rejects_oversized_input() {
+        let mut exact = std::io::Cursor::new(b"abc".to_vec());
+        assert_eq!(read_bounded(&mut exact, 3).unwrap(), b"abc".to_vec());
+
+        let mut oversized = std::io::Cursor::new(b"abcd".to_vec());
+        let error = read_bounded(&mut oversized, 3).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn directory_listing_limits_entry_count_and_total_name_bytes() {
+        assert_eq!(
+            checked_directory_name_total(MAX_DIRECTORY_ENTRIES - 1, 0, 1).unwrap(),
+            1
+        );
+        assert!(checked_directory_name_total(MAX_DIRECTORY_ENTRIES, 0, 1).is_err());
+
+        assert_eq!(
+            checked_directory_name_total(0, MAX_FILE_READ_SIZE - 1, 1).unwrap(),
+            MAX_FILE_READ_SIZE
+        );
+        assert!(checked_directory_name_total(0, MAX_FILE_READ_SIZE, 1).is_err());
+        assert!(checked_directory_name_total(0, usize::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn byte_value_conversion_reserves_output_and_preserves_contents() {
+        let result = bytes_value(vec![0, 1, 255]).unwrap();
+        let Value::Object(handle) = result else { panic!("byte list must be an array") };
+        let object = handle.borrow();
+        let Object::Array(values) = &*object else { panic!("byte list must be an array") };
+        assert_eq!(values, &vec![Value::Integer(0), Value::Integer(1), Value::Integer(255)]);
     }
 
     #[test]

@@ -49,6 +49,63 @@ fn expect_non_negative_count(value: &Value) -> Result<usize, RuntimeError> {
     usize::try_from(count).map_err(|_| RuntimeError::TypeError)
 }
 
+fn append_bounded_limit(
+    output: &mut String,
+    fragment: &str,
+    operation: &str,
+    limit: usize,
+) -> Result<(), RuntimeError> {
+    let new_len = output
+        .len()
+        .checked_add(fragment.len())
+        .filter(|length| *length <= limit)
+        .ok_or_else(|| format_error(format!("résultat trop grand pour {operation}")))?;
+    output
+        .try_reserve(new_len - output.len())
+        .map_err(|_| format_error(format!("mémoire insuffisante pour {operation}")))?;
+    output.push_str(fragment);
+    Ok(())
+}
+
+fn append_bounded(output: &mut String, fragment: &str, operation: &str) -> Result<(), RuntimeError> {
+    append_bounded_limit(output, fragment, operation, MAX_STRING_BYTES)
+}
+
+fn bounded_replace_first(value: &str, from: &str, to: &str) -> Result<String, RuntimeError> {
+    let mut output = String::new();
+    if let Some(index) = value.find(from) {
+        append_bounded(&mut output, &value[..index], "replace")?;
+        append_bounded(&mut output, to, "replace")?;
+        append_bounded(&mut output, &value[index + from.len()..], "replace")?;
+    } else {
+        append_bounded(&mut output, value, "replace")?;
+    }
+    Ok(output)
+}
+
+fn bounded_replace_all(value: &str, from: &str, to: &str) -> Result<String, RuntimeError> {
+    let mut output = String::new();
+
+    if from.is_empty() {
+        for character in value.chars() {
+            append_bounded(&mut output, to, "replace_all")?;
+            let mut encoded = [0_u8; 4];
+            append_bounded(&mut output, character.encode_utf8(&mut encoded), "replace_all")?;
+        }
+        append_bounded(&mut output, to, "replace_all")?;
+        return Ok(output);
+    }
+
+    let mut remaining = value;
+    while let Some(index) = remaining.find(from) {
+        append_bounded(&mut output, &remaining[..index], "replace_all")?;
+        append_bounded(&mut output, to, "replace_all")?;
+        remaining = &remaining[index + from.len()..];
+    }
+    append_bounded(&mut output, remaining, "replace_all")?;
+    Ok(output)
+}
+
 // ============================================================
 //                         FORMAT
 // ============================================================
@@ -750,8 +807,11 @@ fn parse_placeholder(
 }
 
 pub(crate) fn format_string(format: &str, args: &[Value]) -> Result<String, RuntimeError> {
+    if format.len() > MAX_STRING_BYTES {
+        return Err(format_error("modèle de format trop grand"));
+    }
     let chars: Vec<char> = format.chars().collect();
-    let mut result = String::with_capacity(format.len());
+    let mut result = String::new();
     let mut index = 0;
     let mut automatic_index = 0;
     let mut used_automatic = false;
@@ -762,7 +822,7 @@ pub(crate) fn format_string(format: &str, args: &[Value]) -> Result<String, Runt
         match chars[index] {
             '{' => {
                 if chars.get(index + 1) == Some(&'{') {
-                    result.push('{');
+                    append_bounded(&mut result, "{", "format")?;
                     index += 2;
                     continue;
                 }
@@ -796,14 +856,14 @@ pub(crate) fn format_string(format: &str, args: &[Value]) -> Result<String, Runt
                     args,
                 )?;
 
-                result.push_str(&rendered);
+                append_bounded(&mut result, &rendered, "format")?;
                 used_arguments = used_arguments.max(automatic_index);
                 index = end + 1;
             }
 
             '}' => {
                 if chars.get(index + 1) == Some(&'}') {
-                    result.push('}');
+                    append_bounded(&mut result, "}", "format")?;
                     index += 2;
                     continue;
                 }
@@ -812,7 +872,8 @@ pub(crate) fn format_string(format: &str, args: &[Value]) -> Result<String, Runt
             }
 
             character => {
-                result.push(character);
+                let mut encoded = [0_u8; 4];
+                append_bounded(&mut result, character.encode_utf8(&mut encoded), "format")?;
                 index += 1;
             }
         }
@@ -947,7 +1008,7 @@ pub fn native_replace(args: &[Value]) -> Result<Value, RuntimeError> {
     let from = expect_string(&args[1])?;
     let to = expect_string(&args[2])?;
 
-    Ok(Value::new_string(value.replacen(&from, &to, 1)))
+    Ok(Value::new_string(bounded_replace_first(&value, &from, &to)?))
 }
 
 pub fn native_split(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -960,13 +1021,23 @@ pub fn native_split(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let value = expect_string(&args[0])?;
     let separator = expect_string(&args[1])?;
+    Ok(Value::new_array(split_bounded(&value, &separator, 100_000)?))
+}
 
-    let elements = value
-        .split(&separator)
-        .map(|part| Value::new_string(part.to_string()))
-        .collect();
-
-    Ok(Value::new_array(elements))
+fn split_bounded(value: &str, separator: &str, max_parts: usize) -> Result<Vec<Value>, RuntimeError> {
+    let mut elements = Vec::new();
+    for part in value.split(separator) {
+        if elements.len() >= max_parts {
+            return Err(format_error(format!(
+                "split dépasse la limite de {max_parts} éléments"
+            )));
+        }
+        elements
+            .try_reserve(1)
+            .map_err(|_| format_error("mémoire insuffisante pour split"))?;
+        elements.push(Value::new_string(part.to_string()));
+    }
+    Ok(elements)
 }
 
 // ============================================================
@@ -1202,7 +1273,7 @@ pub fn native_replace_all(args: &[Value]) -> Result<Value, RuntimeError> {
     let from = expect_string(&args[1])?;
     let to = expect_string(&args[2])?;
 
-    Ok(Value::new_string(value.replace(&from, &to)))
+    Ok(Value::new_string(bounded_replace_all(&value, &from, &to)?))
 }
 
 pub fn native_join(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -1234,10 +1305,11 @@ pub fn native_join(args: &[Value]) -> Result<Value, RuntimeError> {
 
     for (index, value) in values.iter().enumerate() {
         if index > 0 {
-            result.push_str(&separator);
+            append_bounded(&mut result, &separator, "join")?;
         }
 
-        result.push_str(&value.to_string());
+        let rendered = value.to_string();
+        append_bounded(&mut result, &rendered, "join")?;
     }
 
     Ok(Value::new_string(result))
@@ -1478,6 +1550,27 @@ mod tests {
         assert!(format_string("{:99999999999}", &[Value::Integer(1)]).is_err());
         assert!(format_string("{:.99999999999f}", &[Value::Float(1.0)]).is_err());
         assert!(format_string("{:2000000}", &[Value::Integer(1)]).is_err());
+    }
+
+    #[test]
+    fn replace_all_handles_empty_pattern_and_preserves_standard_semantics() {
+        assert_eq!(super::bounded_replace_all("aba", "a", "X").unwrap(), "XbX");
+        assert_eq!(super::bounded_replace_all("ab", "", "-").unwrap(), "-a-b-");
+    }
+
+    #[test]
+    fn bounded_append_rejects_output_over_the_limit() {
+        let mut output = String::from("abc");
+        assert!(super::append_bounded_limit(&mut output, "de", "test", 4).is_err());
+        assert_eq!(output, "abc");
+        super::append_bounded_limit(&mut output, "d", "test", 4).unwrap();
+        assert_eq!(output, "abcd");
+    }
+
+    #[test]
+    fn split_rejects_excessive_number_of_parts() {
+        assert!(super::split_bounded("a,b,c", ",", 2).is_err());
+        assert_eq!(super::split_bounded("a,b", ",", 2).unwrap().len(), 2);
     }
 
     #[test]

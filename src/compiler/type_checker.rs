@@ -5650,6 +5650,54 @@ impl TypeChecker {
                 Ok(Some(Type::Set(Box::new(element.unwrap_or(Type::Dynamic)))))
             }
 
+            _ if spec.behavior == builtin_types::NativeCallBehavior::ProcessRun => {
+                let program_type = self.check_expression(&arguments[0])?;
+                if !matches!(program_type, Type::Str | Type::Dynamic) {
+                    return Err(CompileError::WrongArgumentType {
+                        function: spec.name.into(),
+                        index: 0,
+                        expected: "str".into(),
+                        found: program_type.to_string(),
+                    });
+                }
+
+                let arguments_type = self.check_expression(&arguments[1])?;
+                let string_like = |ty: &Type| matches!(ty, Type::Str | Type::Dynamic);
+                let valid_arguments = match &arguments_type {
+                    Type::Array(element_type) => string_like(element_type),
+                    Type::ArrayDynamic | Type::TupleDynamic | Type::Dynamic => true,
+                    Type::Tuple(elements) => elements.iter().all(string_like),
+                    _ => false,
+                };
+                if !valid_arguments {
+                    return Err(CompileError::WrongArgumentType {
+                        function: spec.name.into(),
+                        index: 1,
+                        expected: "List<str> or tuple of str values".into(),
+                        found: arguments_type.to_string(),
+                    });
+                }
+
+                if let Some(timeout) = arguments.get(2) {
+                    let timeout_type = self.check_expression(timeout)?;
+                    if !matches!(timeout_type, Type::Int | Type::Dynamic) {
+                        return Err(CompileError::WrongArgumentType {
+                            function: spec.name.into(),
+                            index: 2,
+                            expected: "int (timeout in milliseconds)".into(),
+                            found: timeout_type.to_string(),
+                        });
+                    }
+                }
+
+                Ok(Some(Type::Record(vec![
+                    ("stdout".into(), Type::Str),
+                    ("stderr".into(), Type::Str),
+                    ("code".into(), Type::Int),
+                    ("success".into(), Type::Bool),
+                ])))
+            }
+
             _ => Ok(None),
         }
     }
@@ -7699,6 +7747,16 @@ let value = ping();"#
     #[test]
     fn wrong_annotation_is_rejected() {
         assert!(check("let x: int = \"a\";").is_err());
+    }
+
+    #[test]
+    fn process_run_supports_optional_timeout_and_checks_its_types() {
+        assert!(check(r#"let result = process_run("echo", ["hello"]);"#).is_ok());
+        assert!(check(r#"let result = process_run("echo", ["hello"], 1000);"#).is_ok());
+        assert!(check(r#"process_run(42, []);"#).is_err());
+        assert!(check(r#"process_run("echo", [1]);"#).is_err());
+        assert!(check(r#"process_run("echo", [], "slow");"#).is_err());
+        assert!(check(r#"process_run("echo", [], 1000, 2000);"#).is_err());
     }
 
     #[test]

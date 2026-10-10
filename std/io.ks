@@ -36,6 +36,9 @@ export func open_options() -> OpenOptions {
 }
 
 
+// File.read_to_end() et File.read_to_string() limitent chaque lecture complète
+// à 16 Mio ; pour les fichiers plus grands, lire avec File.read(size) par blocs.
+
 // Lecteur tamponné : lit le fichier par blocs. read_line() retourne
 // Option<str> ; None signifie que la fin du fichier est atteinte. buffer()
 // renvoie les octets actuellement préchargés, sans les consommer.

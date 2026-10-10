@@ -1,8 +1,12 @@
 // std/process.ks
 //
 // Lance un programme externe et récupère stdout/stderr/code, au-dessus
-// de la native process_run() (voir src/stdlib/process.rs —
-// std::process::Command, appel système impossible en Kastel pur).
+// de la native process_run() (voir src/stdlib/process.rs — std::process::Command).
+// Chaque flux de sortie est limité à 8 Mio. Si stdout ou stderr dépasse cette
+// limite, le processus est arrêté et run() renvoie Err au lieu d'allouer sans borne.
+// Le délai par défaut est de 30 secondes ; run_with_timeout() permet de le régler
+// de 1 à 300000 ms. Le timeout tue le processus lancé directement, mais ne garantit
+// pas l'arrêt de tous ses descendants éventuels.
 //
 // Volontairement SANS shell : `run("ls", ["-la", dossier])` exécute
 // directement le binaire `ls` avec ces deux arguments, jamais
@@ -63,6 +67,16 @@ export class ProcessOutput {
 export func run(program: str, arguments: List<str>) -> Result<ProcessOutput, str> {
     try {
         let raw = process_run(program, arguments);
+        return Ok(ProcessOutput.from_native(raw));
+    } catch (error) {
+        return Err(error);
+    }
+}
+
+// Version avec délai explicite en millisecondes (1..=300000).
+export func run_with_timeout(program: str, arguments: List<str>, timeout_ms: int) -> Result<ProcessOutput, str> {
+    try {
+        let raw = process_run(program, arguments, timeout_ms);
         return Ok(ProcessOutput.from_native(raw));
     } catch (error) {
         return Err(error);

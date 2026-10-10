@@ -1,5 +1,7 @@
 // std/json.ks
 // JSON officiel : parsing/encodage + accès fichier sous Result.
+// Les natives imposent 16 Mio maximum pour le texte JSON en entrée/sortie,
+// et 250 000 valeurs au maximum pendant le décodage.
 
 export func encode(value: dynamic) -> Result<str, str> {
     try {
