@@ -10,13 +10,80 @@ use std::collections::HashMap;
 
 const MAX_PATTERN_BYTES: usize = 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
-const MAX_MATCHES: usize = 1_000_000;
+const MAX_REGEX_OUTPUT_BYTES: usize = MAX_TEXT_BYTES;
+const MAX_MATCHES: usize = 100_000;
+const MAX_TOTAL_CAPTURE_SLOTS: usize = 2_000_000;
 const MAX_PATTERN_NODES: usize = 100_000;
+const MAX_CAPTURE_GROUPS: usize = 256;
 const MAX_PARSER_DEPTH: usize = 256;
 const MAX_QUANTIFIER: usize = 1_000_000;
 
+/// Ajoute un fragment seulement si la sortie reste dans sa limite. La réserve
+/// est demandée avant l'écriture afin d'éviter une croissance incontrôlée.
+fn append_bounded_limit(
+    output: &mut String,
+    fragment: &str,
+    operation: &str,
+    limit: usize,
+) -> Result<(), String> {
+    let new_len = output
+        .len()
+        .checked_add(fragment.len())
+        .filter(|length| *length <= limit)
+        .ok_or_else(|| format!("{operation} result is too large"))?;
+    output
+        .try_reserve(new_len - output.len())
+        .map_err(|_| format!("{operation} result allocation failed"))?;
+    output.push_str(fragment);
+    Ok(())
+}
+
+fn append_bounded(output: &mut String, fragment: &str, operation: &str) -> Result<(), String> {
+    append_bounded_limit(output, fragment, operation, MAX_REGEX_OUTPUT_BYTES)
+}
+
+/// Copie une plage de caractères sans construire d'abord une chaîne temporaire.
+fn append_chars_bounded(
+    output: &mut String,
+    text: &[char],
+    start: usize,
+    end: usize,
+    operation: &str,
+) -> Result<(), String> {
+    let fragment = text
+        .get(start..end)
+        .ok_or_else(|| format!("invalid internal {operation} range"))?;
+    let additional = fragment
+        .iter()
+        .try_fold(0usize, |size, ch| size.checked_add(ch.len_utf8()))
+        .ok_or_else(|| format!("{operation} result is too large"))?;
+    let new_len = output
+        .len()
+        .checked_add(additional)
+        .filter(|length| *length <= MAX_REGEX_OUTPUT_BYTES)
+        .ok_or_else(|| format!("{operation} result is too large"))?;
+    output
+        .try_reserve(new_len - output.len())
+        .map_err(|_| format!("{operation} result allocation failed"))?;
+    for ch in fragment {
+        output.push(*ch);
+    }
+    Ok(())
+}
+
 fn module_error(message: impl Into<String>) -> RuntimeError {
     RuntimeError::ModuleError(format!("regex: {}", message.into()))
+}
+
+fn ensure_capture_storage_bounded(
+    match_count: usize,
+    capture_count: usize,
+) -> Result<(), RuntimeError> {
+    match_count
+        .checked_mul(capture_count)
+        .filter(|slots| *slots <= MAX_TOTAL_CAPTURE_SLOTS)
+        .map(|_| ())
+        .ok_or_else(|| module_error("too many captured groups across matches"))
 }
 
 fn expect_string(value: &Value) -> Result<String, RuntimeError> {
@@ -360,6 +427,9 @@ impl Parser {
             return Err("pattern nesting is too deep".into());
         }
 
+        if self.capture_count >= MAX_CAPTURE_GROUPS {
+            return Err("too many capture groups".into());
+        }
         self.capture_count += 1;
         let index = self.capture_count;
         let inner = self.parse_expression(true)?;
@@ -858,18 +928,22 @@ fn run_first_from(
     Ok(None)
 }
 
-fn find_all_matches(pattern: &Pattern, text: &str) -> Result<Vec<MatchResult>, RuntimeError> {
-    let chars = text.chars().collect::<Vec<_>>();
+fn find_all_matches(pattern: &Pattern, chars: &[char]) -> Result<Vec<MatchResult>, RuntimeError> {
     let mut result = Vec::new();
     let mut search_start = 0usize;
 
     while search_start <= chars.len() {
-        let Some(matched) = run_first_from(pattern, &chars, search_start)? else {
+        let Some(matched) = run_first_from(pattern, chars, search_start)? else {
             break;
         };
         if result.len() >= MAX_MATCHES {
             return Err(module_error("too many matches"));
         }
+        let next_match_count = result
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| module_error("too many matches"))?;
+        ensure_capture_storage_bounded(next_match_count, pattern.capture_count)?;
 
         let next_search = if matched.start == matched.end {
             matched.end.saturating_add(1)
@@ -912,48 +986,59 @@ fn expand_replacement(
     text: &[char],
     matched: &MatchResult,
 ) -> Result<String, String> {
-    let chars = replacement.chars().collect::<Vec<_>>();
+    // La syntaxe des groupes ($1, $2, ...) est ASCII. Parcourir les octets
+    // évite de matérialiser un Vec<char> pouvant quadrupler la mémoire utilisée.
+    let bytes = replacement.as_bytes();
     let mut output = String::new();
     let mut index = 0usize;
 
-    while index < chars.len() {
-        let ch = chars[index];
-        if ch != '$' {
-            output.push(ch);
-            index += 1;
+    while index < bytes.len() {
+        if bytes[index] != b'$' {
+            let ch = replacement[index..]
+                .chars()
+                .next()
+                .ok_or_else(|| "invalid replacement encoding".to_string())?;
+            let end = index + ch.len_utf8();
+            append_bounded(&mut output, &replacement[index..end], "replacement")?;
+            index = end;
             continue;
         }
 
         index += 1;
-        if index >= chars.len() {
-            output.push('$');
+        if index >= bytes.len() {
+            append_bounded(&mut output, "$", "replacement")?;
             break;
         }
 
-        if chars[index] == '$' {
-            output.push('$');
+        if bytes[index] == b'$' {
+            append_bounded(&mut output, "$", "replacement")?;
             index += 1;
             continue;
         }
 
-        if !chars[index].is_ascii_digit() {
-            output.push('$');
-            output.push(chars[index]);
-            index += 1;
+        if !bytes[index].is_ascii_digit() {
+            let ch = replacement[index..]
+                .chars()
+                .next()
+                .ok_or_else(|| "invalid replacement encoding".to_string())?;
+            let end = index + ch.len_utf8();
+            append_bounded(&mut output, "$", "replacement")?;
+            append_bounded(&mut output, &replacement[index..end], "replacement")?;
+            index = end;
             continue;
         }
 
         let mut group = 0usize;
-        while index < chars.len() && chars[index].is_ascii_digit() {
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
             group = group
                 .checked_mul(10)
-                .and_then(|value| value.checked_add((chars[index] as u8 - b'0') as usize))
+                .and_then(|value| value.checked_add((bytes[index] - b'0') as usize))
                 .ok_or_else(|| "replacement group number is too large".to_string())?;
             index += 1;
         }
 
         if group == 0 {
-            output.push_str(&char_slice(text, matched.start, matched.end));
+            append_chars_bounded(&mut output, text, matched.start, matched.end, "replacement")?;
             continue;
         }
 
@@ -961,25 +1046,43 @@ fn expand_replacement(
             return Err(format!("replacement references missing capture group ${group}"));
         };
         if let Some((start, end)) = capture {
-            output.push_str(&char_slice(text, *start, *end));
+            append_chars_bounded(&mut output, text, *start, *end, "replacement")?;
         }
     }
 
     Ok(output)
 }
 
-fn regex_escape_text(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
+fn regex_escape_text_with_limit(text: &str, limit: usize) -> Result<String, String> {
+    let mut output = String::new();
     for ch in text.chars() {
         match ch {
             '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '{' | '}' | '[' | ']' | '(' | ')' | '|' => {
-                output.push('\\');
-                output.push(ch);
+                append_bounded_limit(&mut output, "\\", "escape", limit)?;
+                let mut encoded = [0u8; 4];
+                append_bounded_limit(
+                    &mut output,
+                    ch.encode_utf8(&mut encoded),
+                    "escape",
+                    limit,
+                )?;
             }
-            _ => output.push(ch),
+            _ => {
+                let mut encoded = [0u8; 4];
+                append_bounded_limit(
+                    &mut output,
+                    ch.encode_utf8(&mut encoded),
+                    "escape",
+                    limit,
+                )?;
+            }
         }
     }
-    output
+    Ok(output)
+}
+
+fn regex_escape_text(text: &str) -> Result<String, String> {
+    regex_escape_text_with_limit(text, MAX_REGEX_OUTPUT_BYTES)
 }
 
 pub fn native_regex_is_match(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -1032,7 +1135,7 @@ pub fn native_regex_find_all(args: &[Value]) -> Result<Value, RuntimeError> {
         Err(error) => return Ok(result_error(error)),
     };
     let chars = text.chars().collect::<Vec<_>>();
-    let matches = match find_all_matches(&pattern, &text) {
+    let matches = match find_all_matches(&pattern, &chars) {
         Ok(matches) => matches,
         Err(error) => return Ok(result_error(error.to_string())),
     };
@@ -1059,7 +1162,7 @@ pub fn native_regex_replace(args: &[Value]) -> Result<Value, RuntimeError> {
         Err(error) => return Ok(result_error(error)),
     };
     let chars = text.chars().collect::<Vec<_>>();
-    let matches = match find_all_matches(&pattern, &text) {
+    let matches = match find_all_matches(&pattern, &chars) {
         Ok(matches) => matches,
         Err(error) => return Ok(result_error(error.to_string())),
     };
@@ -1067,19 +1170,33 @@ pub fn native_regex_replace(args: &[Value]) -> Result<Value, RuntimeError> {
     let mut output = String::new();
     let mut cursor = 0usize;
     for matched in matches {
-        output.push_str(&char_slice(&chars, cursor, matched.start));
+        if let Err(error) = append_chars_bounded(
+            &mut output,
+            &chars,
+            cursor,
+            matched.start,
+            "replacement",
+        ) {
+            return Ok(result_error(error));
+        }
         match expand_replacement(&replacement, &chars, &matched) {
-            Ok(value) => output.push_str(&value),
+            Ok(value) => {
+                if let Err(error) = append_bounded(&mut output, &value, "replacement") {
+                    return Ok(result_error(error));
+                }
+            }
             Err(error) => return Ok(result_error(error)),
         }
         cursor = matched.end;
-        if output.len() > MAX_TEXT_BYTES {
-            return Ok(result_error("replacement result is too large"));
-        }
     }
-    output.push_str(&char_slice(&chars, cursor, chars.len()));
-    if output.len() > MAX_TEXT_BYTES {
-        return Ok(result_error("replacement result is too large"));
+    if let Err(error) = append_chars_bounded(
+        &mut output,
+        &chars,
+        cursor,
+        chars.len(),
+        "replacement",
+    ) {
+        return Ok(result_error(error));
     }
 
     Ok(Value::new_ok(Value::new_string(output)))
@@ -1096,7 +1213,7 @@ pub fn native_regex_split(args: &[Value]) -> Result<Value, RuntimeError> {
         Err(error) => return Ok(result_error(error)),
     };
     let chars = text.chars().collect::<Vec<_>>();
-    let matches = match find_all_matches(&pattern, &text) {
+    let matches = match find_all_matches(&pattern, &chars) {
         Ok(matches) => matches,
         Err(error) => return Ok(result_error(error.to_string())),
     };
@@ -1118,7 +1235,10 @@ pub fn native_regex_split(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn native_regex_escape(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 1)?;
     let text = expect_string(&args[0])?;
-    Ok(Value::new_string(regex_escape_text(&text)))
+    validate_text(&text)?;
+    regex_escape_text(&text)
+        .map(Value::new_string)
+        .map_err(|error| module_error(error))
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
@@ -1238,6 +1358,38 @@ mod tests {
     fn regex_replacement_rejects_missing_group() {
         let value = native_regex_replace(&[s("a"), s("a"), s("$1")]).unwrap();
         assert!(is_err_result(value));
+    }
+
+    #[test]
+    fn bounded_regex_append_rejects_output_before_growing_it() {
+        let mut output = String::from("1234");
+        assert!(append_bounded_limit(&mut output, "56", "test", 5).is_err());
+        assert_eq!(output, "1234");
+        append_bounded_limit(&mut output, "5", "test", 5).unwrap();
+        assert_eq!(output, "12345");
+    }
+
+    #[test]
+    fn regex_escape_rejects_output_over_the_limit_before_appending() {
+        assert!(regex_escape_text_with_limit("\\", 1)
+            .unwrap_err()
+            .contains("result is too large"));
+        assert_eq!(regex_escape_text_with_limit("a+b", 4).unwrap(), "a\\+b");
+    }
+
+    #[test]
+    fn regex_limits_total_capture_storage_across_matches() {
+        assert!(ensure_capture_storage_bounded(MAX_TOTAL_CAPTURE_SLOTS, 1).is_ok());
+        assert!(ensure_capture_storage_bounded(MAX_TOTAL_CAPTURE_SLOTS + 1, 1).is_err());
+        assert!(ensure_capture_storage_bounded(usize::MAX, 2).is_err());
+    }
+
+    #[test]
+    fn regex_rejects_excessive_capture_groups() {
+        let pattern = "()".repeat(MAX_CAPTURE_GROUPS + 1);
+        assert!(compile(&pattern)
+            .unwrap_err()
+            .contains("too many capture groups"));
     }
 
     #[test]
