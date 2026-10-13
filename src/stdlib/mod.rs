@@ -11,12 +11,12 @@ pub type NativeFn = fn(&[Value]) -> Result<Value, RuntimeError>;
 //                 API STANDARD DES COLLECTIONS
 // ============================================================
 //
-// Une seule convention pour Array, Dict, Tuple, Set, String et Range :
+// Une seule convention pour List, Dict, Tuple, Set, String et Range :
 //
 //   TAILLE       size()  is_empty()
 //   RECHERCHE    contains(x)  index_of(x)
 //   MUTATION     add(x)  remove(x)  clear()        (collections mutables)
-//   COPIE        copy()                             (Array, Dict, Set, String)
+//   COPIE        copy()                             (List, Dict, Set, String)
 //   CONVERSION   to_list()  to_string()
 //   PARCOURS     iter()   (`for x in c` reste la syntaxe principale)
 //
@@ -172,8 +172,8 @@ mod standard_api_tests {
         Value::new_string(value.to_string())
     }
 
-    fn array(values: &[i64]) -> Value {
-        Value::new_array(ints(values))
+    fn list(values: &[i64]) -> Value {
+        Value::new_list(ints(values))
     }
 
     fn dict() -> Value {
@@ -234,7 +234,7 @@ mod standard_api_tests {
 
     #[test]
     fn size_is_the_same_method_everywhere() {
-        assert_eq!(size_of(&array(&[1, 2, 3])), 3);
+        assert_eq!(size_of(&list(&[1, 2, 3])), 3);
         assert_eq!(size_of(&dict()), 2);
         assert_eq!(size_of(&tuple(&[1, 2, 3])), 3);
         assert_eq!(size_of(&set(&[1, 2, 3])), 3);
@@ -294,8 +294,8 @@ mod standard_api_tests {
 
     #[test]
     fn is_empty_and_contains_are_the_same_everywhere() {
-        assert!(truthy(call(&array(&[]), "is_empty", &[])));
-        assert!(!truthy(call(&array(&[1]), "is_empty", &[])));
+        assert!(truthy(call(&list(&[]), "is_empty", &[])));
+        assert!(!truthy(call(&list(&[1]), "is_empty", &[])));
         assert!(truthy(call(&dict(), "contains", &[text("a")])));
         assert!(!truthy(call(&dict(), "contains", &[text("zzz")])));
         assert!(truthy(call(&tuple(&[]), "is_empty", &[])));
@@ -305,7 +305,7 @@ mod standard_api_tests {
             &[Value::Integer(2)]
         )));
         assert!(truthy(call(
-            &array(&[7, 8]),
+            &list(&[7, 8]),
             "contains",
             &[Value::Integer(8)]
         )));
@@ -328,7 +328,7 @@ mod standard_api_tests {
             }
         }
 
-        for receiver in [array(&[1]), dict(), tuple(&[1]), text("x")] {
+        for receiver in [list(&[1]), dict(), tuple(&[1]), text("x")] {
             assert_eq!(
                 suggestion(call(&receiver, "length", &[])).as_deref(),
                 Some("size()")
@@ -336,7 +336,7 @@ mod standard_api_tests {
         }
 
         assert_eq!(
-            suggestion(call(&array(&[1]), "push", &[Value::Integer(2)])).as_deref(),
+            suggestion(call(&list(&[1]), "push", &[Value::Integer(2)])).as_deref(),
             Some("add(value)")
         );
         assert_eq!(
@@ -350,8 +350,8 @@ mod standard_api_tests {
     }
 
     #[test]
-    fn array_add_remove_and_remove_at() {
-        let a = array(&[10, 20, 30]);
+    fn list_add_remove_and_remove_at() {
+        let a = list(&[10, 20, 30]);
 
         // add() : ajout en fin, doublons permis.
         assert!(truthy(call(&a, "add", &[Value::Integer(20)])));
@@ -407,7 +407,7 @@ mod standard_api_tests {
     fn to_string_matches_the_println_rendering() {
         let shown = |value: &Value| call(value, "to_string", &[]).unwrap().to_string();
 
-        assert_eq!(shown(&array(&[1, 2])), "[1, 2]");
+        assert_eq!(shown(&list(&[1, 2])), "[1, 2]");
         assert_eq!(shown(&dict()), "{\"a\": 10, \"b\": 20}");
         assert_eq!(shown(&tuple(&[1, 2])), "(1, 2)");
         assert_eq!(shown(&set(&[1, 2])), "{1, 2}");

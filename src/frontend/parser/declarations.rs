@@ -186,7 +186,7 @@ impl Parser {
 
         let name = token.lexeme;
 
-        // `Array` a été renommé `List`.
+        // `Array` a été renommé `List` : seule l’ancienne orthographe est rejetée.
         if name.eq_ignore_ascii_case("array") {
             return Err(ParserError {
                 message: "Le type 'Array' a été renommé 'List' : écrivez List<T>".to_string(),
@@ -231,7 +231,7 @@ impl Parser {
     }
 
     /// Le lexer réserve `>>` à l'opérateur de décalage. Dans un type
-    /// imbriqué (`Dict<str, Array<int>>`), on le traite donc comme deux
+    /// imbriqué (`Dict<str, List<int>>`), on le traite donc comme deux
     /// fermetures `>` sans modifier la grammaire des expressions.
     pub(super) fn consume_type_greater(&mut self) -> Result<(), ParserError> {
         if self.match_token(TokenKind::Greater) {
@@ -250,7 +250,7 @@ impl Parser {
             return Ok(());
         }
 
-        // `let v: Array<int>= [1, 2];` : le lexer produit `>=` ; on le
+        // `let v: List<int>= [1, 2];` : le lexer produit `>=` ; on le
         // scinde en `>` (fermeture du type) suivi de `=` (initialisation).
         if self.check(TokenKind::GreaterEqual) {
             let token = self.advance().clone();

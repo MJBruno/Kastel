@@ -1043,7 +1043,7 @@ fn discover_and_optimize_nested_functions_in_expression(expression: &mut Express
                 discover_and_optimize_nested_functions_in_expression(argument);
             }
         }
-        Expression::Array(elements) | Expression::Tuple(elements) => {
+        Expression::List(elements) | Expression::Tuple(elements) => {
             for element in elements {
                 discover_and_optimize_nested_functions_in_expression(element);
             }
@@ -1224,8 +1224,8 @@ fn collect_pattern_binding_names_for_liveness(
             bindings.insert(name.clone());
         }
         super::him::Pattern::Or(patterns)
-        | super::him::Pattern::Array(patterns)
-        | super::him::Pattern::ArrayRest(patterns)
+        | super::him::Pattern::List(patterns)
+        | super::him::Pattern::ListRest(patterns)
         | super::him::Pattern::Tuple(patterns) => {
             for pattern in patterns {
                 collect_pattern_binding_names_for_liveness(pattern, bindings);
@@ -1252,8 +1252,8 @@ fn collect_pattern_bindings(pattern: &super::him::Pattern, locals: &mut HashSet<
             locals.insert(name.clone());
         }
         super::him::Pattern::Or(patterns)
-        | super::him::Pattern::Array(patterns)
-        | super::him::Pattern::ArrayRest(patterns)
+        | super::him::Pattern::List(patterns)
+        | super::him::Pattern::ListRest(patterns)
         | super::him::Pattern::Tuple(patterns) => {
             for pattern in patterns {
                 collect_pattern_bindings(pattern, locals);
@@ -1703,7 +1703,7 @@ fn propagate_aliases_expression(expression: &mut Expression, environment: &Alias
                 propagate_aliases_expression(argument, environment);
             }
         }
-        Expression::Array(elements) | Expression::Tuple(elements) => {
+        Expression::List(elements) | Expression::Tuple(elements) => {
             for element in elements {
                 propagate_aliases_expression(element, environment);
             }
@@ -1751,8 +1751,8 @@ fn collect_pattern_binding_names_for_aliases(
             bindings.insert(name.clone());
         }
         super::him::Pattern::Or(patterns)
-        | super::him::Pattern::Array(patterns)
-        | super::him::Pattern::ArrayRest(patterns)
+        | super::him::Pattern::List(patterns)
+        | super::him::Pattern::ListRest(patterns)
         | super::him::Pattern::Tuple(patterns) => {
             for pattern in patterns {
                 collect_pattern_binding_names_for_aliases(pattern, bindings);
@@ -2003,7 +2003,7 @@ fn is_pure_non_throwing_expression(expression: &Expression) -> bool {
         | Expression::Member { .. }
         | Expression::Index { .. }
         | Expression::New { .. }
-        | Expression::Array(_)
+        | Expression::List(_)
         | Expression::Tuple(_)
         | Expression::Dict(_)
         | Expression::Record(_)
@@ -2177,7 +2177,7 @@ fn collect_used_variables_expression(expression: &Expression, used: &mut HashSet
                 collect_used_variables_expression(argument, used);
             }
         }
-        Expression::Array(elements) | Expression::Tuple(elements) => {
+        Expression::List(elements) | Expression::Tuple(elements) => {
             for element in elements {
                 collect_used_variables_expression(element, used);
             }
@@ -2433,7 +2433,7 @@ fn eliminate_expression(expression: &mut Expression) {
                 eliminate_expression(argument);
             }
         }
-        Expression::Array(elements) | Expression::Tuple(elements) => {
+        Expression::List(elements) | Expression::Tuple(elements) => {
             for element in elements {
                 eliminate_expression(element);
             }
@@ -2745,8 +2745,8 @@ fn remove_pattern_bindings(pattern: &super::him::Pattern, environment: &mut Cons
             environment.remove(name);
         }
         super::him::Pattern::Or(patterns)
-        | super::him::Pattern::Array(patterns)
-        | super::him::Pattern::ArrayRest(patterns)
+        | super::him::Pattern::List(patterns)
+        | super::him::Pattern::ListRest(patterns)
         | super::him::Pattern::Tuple(patterns) => {
             for pattern in patterns {
                 remove_pattern_bindings(pattern, environment);
@@ -2818,7 +2818,7 @@ fn propagate_expression(expression: &mut Expression, environment: &ConstantEnvir
             }
         }
 
-        Expression::Array(elements) | Expression::Tuple(elements) => {
+        Expression::List(elements) | Expression::Tuple(elements) => {
             for element in elements {
                 propagate_expression(element, environment);
             }
@@ -3078,7 +3078,7 @@ fn fold_expression(expression: &mut Expression) {
             }
         }
 
-        Expression::Array(elements) | Expression::Tuple(elements) => {
+        Expression::List(elements) | Expression::Tuple(elements) => {
             for element in elements {
                 fold_expression(element);
             }

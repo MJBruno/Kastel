@@ -99,8 +99,8 @@ impl Chunk {
             self.simple_instruction("OP_POP", offset)
         } else if let OpCode::Call = opcode {
             self.byte_instruction("OP_CALL", offset)
-        } else if let OpCode::Array = opcode {
-            self.byte_instruction("OP_ARRAY", offset)
+        } else if let OpCode::List = opcode {
+            self.byte_instruction("OP_LIST", offset)
         } else if let OpCode::Tuple = opcode {
             self.byte_instruction("OP_TUPLE", offset)
         } else if let OpCode::Wide = opcode {
@@ -117,8 +117,8 @@ impl Chunk {
             self.simple_instruction("OP_GET_INDEX", offset)
         } else if let OpCode::SetIndex = opcode {
             self.simple_instruction("OP_SET_INDEX", offset)
-        } else if let OpCode::ArrayLength = opcode {
-            self.simple_instruction("OP_ARRAY_LENGTH", offset)
+        } else if let OpCode::ListLength = opcode {
+            self.simple_instruction("OP_LIST_LENGTH", offset)
         } else if let OpCode::GetIterator = opcode {
             self.simple_instruction("OP_GET_ITERATOR", offset)
         } else if let OpCode::IteratorHasNext = opcode {

@@ -6,7 +6,7 @@
 //! s.contains(2);            // true
 //! ```
 //!
-//! Règle de partage identique à Array et Dict : `let b = a;` désigne le
+//! Règle de partage identique à List et Dict : `let b = a;` désigne le
 //! MÊME ensemble ; `a.copy()` en fabrique un nouveau.
 
 use std::collections::HashMap;
@@ -136,7 +136,7 @@ pub fn native_copy(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn native_to_list(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 1)?;
 
-    Ok(Value::new_array(args[0].set_elements()?))
+    Ok(Value::new_list(args[0].set_elements()?))
 }
 
 // ============================================================
@@ -254,7 +254,7 @@ pub fn native_is_superset(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 /// `a.equals(b)` : mêmes éléments, quel que soit l'ordre. (`==` compare,
-/// lui, l'IDENTITÉ des objets, comme pour Array et Dict.)
+/// lui, l'IDENTITÉ des objets, comme pour List et Dict.)
 pub fn native_equals(args: &[Value]) -> Result<Value, RuntimeError> {
     expect_args(args, 2)?;
 
@@ -444,15 +444,15 @@ mod tests {
     }
 
     #[test]
-    fn methods_accept_arrays_as_other_operand() {
+    fn methods_accept_lists_as_other_operand() {
         let a = ints(&[1, 2]);
-        let array = Value::new_array(vec![
+        let list = Value::new_list(vec![
             Value::Integer(2),
             Value::Integer(2),
             Value::Integer(3),
         ]);
 
-        let union = native_union(&[a, array]).unwrap();
+        let union = native_union(&[a, list]).unwrap();
         assert_eq!(size(&union), 3);
     }
 

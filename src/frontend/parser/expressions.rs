@@ -738,7 +738,7 @@ impl Parser {
 
                 self.consume(TokenKind::RightBracket, "']' attendu après le tableau")?;
 
-                Ok(Expression::Array(elements))
+                Ok(Expression::List(elements))
             }
 
             TokenKind::LeftBrace => {

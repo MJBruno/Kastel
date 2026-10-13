@@ -155,11 +155,11 @@ impl VirtualMachine {
                 Ok(value)
             }
             // ====================================================
-            // ARRAY
+            // LIST
             // ====================================================
-            IteratorKind::Array { array, index } => {
+            IteratorKind::List { list, index } => {
                 let value = {
-                    let object = array.borrow();
+                    let object = list.borrow();
 
                     let elements: &[Value] = match &*object {
                         Object::List(elements) | Object::Tuple(elements) => &elements[..],
@@ -173,7 +173,7 @@ impl VirtualMachine {
                         .ok_or(RuntimeError::IteratorExhausted)?
                 };
 
-                self.set_array_index(iterator, index + 1)?;
+                self.set_list_index(iterator, index + 1)?;
 
                 Ok(value)
             }
@@ -391,7 +391,7 @@ impl VirtualMachine {
         }
     }
 
-    fn set_array_index(&mut self, iterator: &Value, index: usize) -> Result<(), RuntimeError> {
+    fn set_list_index(&mut self, iterator: &Value, index: usize) -> Result<(), RuntimeError> {
         let Value::Object(handle) = iterator else {
             return Err(RuntimeError::TypeError);
         };
@@ -402,7 +402,7 @@ impl VirtualMachine {
             return Err(RuntimeError::TypeError);
         };
 
-        if let IteratorKind::Array {
+        if let IteratorKind::List {
             index: state_index, ..
         } = &mut state.kind
         {
@@ -677,7 +677,7 @@ impl VirtualMachine {
             values.push(value);
         }
 
-        Ok(Value::new_array(values))
+        Ok(Value::new_list(values))
     }
 
     // ============================================================
@@ -815,7 +815,7 @@ mod collection_limit_tests {
         let mut vm = test_vm();
         let iterator = Value::new_range(0.0, 3.0, 1.0).to_iterator().unwrap();
         let result = vm.iterator_collect_with_limit(&iterator, 3).unwrap();
-        assert_eq!(result.array_len().unwrap(), 3);
+        assert_eq!(result.list_len().unwrap(), 3);
     }
 
     #[test]

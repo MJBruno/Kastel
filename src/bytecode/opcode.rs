@@ -40,10 +40,10 @@ pub enum OpCode {
     Pop,
     Loop,
     Call,
-    Array,
+    List,
     GetIndex,
     SetIndex,
-    ArrayLength,
+    ListLength,
 
     Object,
 

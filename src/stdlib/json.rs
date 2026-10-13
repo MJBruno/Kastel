@@ -8,13 +8,13 @@
 //!
 //! Mapping :
 //!   JSON object -> dict (clés converties en chaînes)
-//!   JSON array  -> array
+//!   JSON list  -> list
 //!   JSON string -> string
 //!   JSON number -> integer (si pas de '.'/'e') sinon float
 //!   true/false  -> boolean
 //!   null        -> None
 //!
-//! À l'encodage, seuls integer/float/boolean/None/string/array/
+//! À l'encodage, seuls integer/float/boolean/None/string/list/
 //! tuple/dict (à clés string) sont supportés — une classe, une
 //! closure, un module, etc. n'ont pas de représentation JSON
 //! canonique et déclenchent une erreur claire plutôt qu'un résultat
@@ -239,7 +239,7 @@ fn encode_string(value: &str, out: &mut String) -> Result<(), RuntimeError> {
 fn unsupported_encode_type() -> RuntimeError {
     RuntimeError::ModuleError(
         "json.encode: type non encodable en JSON (attendu : integer, float, boolean, None, \
-             string, array, tuple, ou dict à clés string)"
+             string, list, tuple, ou dict à clés string)"
             .to_string(),
     )
 }
@@ -374,7 +374,7 @@ impl JsonParser {
                 let result = if opening == '{' {
                     self.parse_object()
                 } else {
-                    self.parse_array()
+                    self.parse_list()
                 };
 
                 self.depth -= 1;
@@ -426,7 +426,7 @@ impl JsonParser {
         Value::try_new_dict(pairs)
     }
 
-    fn parse_array(&mut self) -> Result<Value, RuntimeError> {
+    fn parse_list(&mut self) -> Result<Value, RuntimeError> {
         self.expect('[')?;
         self.skip_whitespace();
 
@@ -434,7 +434,7 @@ impl JsonParser {
 
         if self.peek() == Some(']') {
             self.advance();
-            return Ok(Value::new_array(items));
+            return Ok(Value::new_list(items));
         }
 
         loop {
@@ -453,7 +453,7 @@ impl JsonParser {
             }
         }
 
-        Ok(Value::new_array(items))
+        Ok(Value::new_list(items))
     }
 
     /// Lit exactement les quatre chiffres hexadécimaux qui suivent `\\u`.
@@ -660,7 +660,7 @@ mod tests {
             ("name".to_string(), string("Kastel")),
             (
                 "items".to_string(),
-                Value::new_array(vec![Value::Integer(1), Value::Boolean(true), Value::None]),
+                Value::new_list(vec![Value::Integer(1), Value::Boolean(true), Value::None]),
             ),
         ]);
 

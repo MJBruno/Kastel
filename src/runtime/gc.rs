@@ -806,7 +806,7 @@ mod borrow_safety_tests {
     #[test]
     fn gc_defers_mark_and_sweep_when_an_object_is_borrowed() {
         let leaf = Value::new_string("must survive".to_string());
-        let child = Value::new_array(vec![leaf.clone()]);
+        let child = Value::new_list(vec![leaf.clone()]);
         let handle = Gc::new(Object::List(vec![child.clone()]));
         register_object(&handle);
 
@@ -902,7 +902,7 @@ mod borrow_safety_tests {
 
         let foreign_cycle = {
             let _scope = enter_heap(heap_b);
-            let value = Value::new_array(Vec::new());
+            let value = Value::new_list(Vec::new());
             let Value::Object(handle) = &value else {
                 panic!("objet liste attendu");
             };

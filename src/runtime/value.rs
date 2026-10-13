@@ -177,7 +177,7 @@ impl Value {
         Self::new_heap_object(Object::Bytes(value))
     }
 
-    pub fn new_array(elements: Vec<Value>) -> Self {
+    pub fn new_list(elements: Vec<Value>) -> Self {
         Self::new_heap_object(Object::List(elements))
     }
 
@@ -374,41 +374,41 @@ impl Value {
     }
 
     // ============================================================
-    // ARRAY
+    // LIST
     // ============================================================
 
-    pub fn array_get(&self, index: usize) -> Result<Value, RuntimeError> {
-        self.with_array(|array| {
-            array
+    pub fn list_get(&self, index: usize) -> Result<Value, RuntimeError> {
+        self.with_list(|list| {
+            list
                 .get(index)
                 .cloned()
                 .ok_or(RuntimeError::IndexOutOfBounds)
         })
     }
 
-    pub fn array_set(&self, index: usize, value: Value) -> Result<(), RuntimeError> {
-        self.with_array_mut(|array| {
-            let slot = array.get_mut(index).ok_or(RuntimeError::IndexOutOfBounds)?;
+    pub fn list_set(&self, index: usize, value: Value) -> Result<(), RuntimeError> {
+        self.with_list_mut(|list| {
+            let slot = list.get_mut(index).ok_or(RuntimeError::IndexOutOfBounds)?;
             *slot = value;
             Ok(())
         })
     }
 
-    pub fn array_len(&self) -> Result<usize, RuntimeError> {
-        self.with_array(|array| Ok(array.len()))
+    pub fn list_len(&self) -> Result<usize, RuntimeError> {
+        self.with_list(|list| Ok(list.len()))
     }
 
     /// Accès en lecture au `Vec<Value>` sous-jacent si cette valeur est
     /// bien un tableau, sinon `TypeError`. Centralise le "déballage"
     /// `Value::Object -> Object::List` commun à toutes les méthodes
-    /// `array_*` ci-dessus.
-    fn with_array<R>(
+    /// `list_*` ci-dessus.
+    fn with_list<R>(
         &self,
         f: impl FnOnce(&Vec<Value>) -> Result<R, RuntimeError>,
     ) -> Result<R, RuntimeError> {
         match self {
             Value::Object(handle) => match &*handle.borrow() {
-                Object::List(array) => f(array),
+                Object::List(list) => f(list),
                 _ => Err(RuntimeError::NotIndexable),
             },
 
@@ -416,13 +416,13 @@ impl Value {
         }
     }
 
-    fn with_array_mut<R>(
+    fn with_list_mut<R>(
         &self,
         f: impl FnOnce(&mut Vec<Value>) -> Result<R, RuntimeError>,
     ) -> Result<R, RuntimeError> {
         match self {
             Value::Object(handle) => match &mut *handle.borrow_mut() {
-                Object::List(array) => f(array),
+                Object::List(list) => f(list),
                 _ => Err(RuntimeError::NotIndexable),
             },
 
@@ -436,7 +436,7 @@ impl Value {
     //
     // Tuple = séquence ordonnée et IMMUABLE Kastel, produite par un
     // littéral `(a, b, c)`. Partage sa représentation mémoire avec
-    // Array (`Vec<Value>` alloué sur le tas, suivi par le GC via
+    // List (`Vec<Value>` alloué sur le tas, suivi par le GC via
     // `Object::Tuple`) mais n'expose volontairement aucune méthode de
     // mutation : ni `set`, ni push/pop/insert/remove/clear.
     // ============================================================
@@ -450,7 +450,7 @@ impl Value {
             tuple
                 .get(index)
                 .cloned()
-                .ok_or(RuntimeError::ArrayIndexOutOfBounds {
+                .ok_or(RuntimeError::ListIndexOutOfBounds {
                     index,
                     length: tuple.len(),
                 })
@@ -947,7 +947,7 @@ impl Value {
             try_reserve_vec(&mut keys, entries.len(), "Dict.keys()")?;
             keys.extend(entries.iter().map(|(key, _)| key.clone()));
 
-            Ok(Value::new_array(keys))
+            Ok(Value::new_list(keys))
         })
     }
 
@@ -957,7 +957,7 @@ impl Value {
             try_reserve_vec(&mut values, entries.len(), "Dict.values()")?;
             values.extend(entries.iter().map(|(_, value)| value.clone()));
 
-            Ok(Value::new_array(values))
+            Ok(Value::new_list(values))
         })
     }
 
@@ -971,10 +971,10 @@ impl Value {
                 try_reserve_vec(&mut pair, 2, "paire Dict.entries()")?;
                 pair.push(key.clone());
                 pair.push(value.clone());
-                items.push(Value::new_array(pair));
+                items.push(Value::new_list(pair));
             }
 
-            Ok(Value::new_array(items))
+            Ok(Value::new_list(items))
         })
     }
 
@@ -1210,7 +1210,7 @@ impl Value {
     /// Construit un `Value::Object` autour de n'importe quelle variante
     /// `Object`, en l'enregistrant systématiquement auprès du GC. Unique
     /// point de passage PRIVÉ pour créer un `Gc<Object>` depuis `Value` —
-    /// les constructeurs publics ci-dessus (`new_string`, `new_array`,
+    /// les constructeurs publics ci-dessus (`new_string`, `new_list`,
     /// `new_module`, `new_object`, `new_function`) passent tous par lui.
     fn new_heap_object(object: Object) -> Self {
         let handle = Gc::new(object);
@@ -1226,13 +1226,13 @@ impl Value {
     //
     // `Display` (ci-dessous) affiche une chaîne de premier niveau sans
     // guillemets (`print("hi")` -> hi), exactement comme Python's
-    // `print`. Mais UNE FOIS IMBRIQUÉE dans un array/dict/tuple, une
+    // `print`. Mais UNE FOIS IMBRIQUÉE dans un list/dict/tuple, une
     // chaîne doit être visuellement distinguable des autres valeurs
     // (`[1, "1"]` ne doit pas s'afficher `[1, 1]`) : c'est le rôle de
     // `fmt_repr`, utilisé pour chaque ÉLÉMENT d'un conteneur. Comme
     // `fmt_repr` retombe sur `Display` pour tout ce qui n'est pas une
     // chaîne — y compris les conteneurs imbriqués, qui repassent par
-    // leurs propres arms `Array`/`Tuple`/`Dict` — la mise entre
+    // leurs propres arms `List`/`Tuple`/`Dict` — la mise entre
     // guillemets se propage automatiquement à n'importe quelle
     // profondeur d'imbrication.
 
@@ -1354,7 +1354,7 @@ impl std::fmt::Display for Value {
                     Object::String(value) => write!(f, "{value}"),
                     Object::Bytes(value) => write!(f, "Bytes({value:?})"),
 
-                    Object::List(array) => Self::fmt_sequence(f, "[", "]", array),
+                    Object::List(list) => Self::fmt_sequence(f, "[", "]", list),
 
                     Object::Option(Some(value)) => write!(f, "Some({value})"),
                     Object::Option(None) => write!(f, "None"),
@@ -1927,19 +1927,19 @@ mod collection_snapshot_allocation_tests {
         ]);
 
         let keys = dict.dict_keys().unwrap();
-        assert_eq!(keys.array_len().unwrap(), 2);
-        assert_eq!(keys.array_get(0).unwrap(), Value::Integer(1));
-        assert_eq!(keys.array_get(1).unwrap(), Value::Integer(2));
+        assert_eq!(keys.list_len().unwrap(), 2);
+        assert_eq!(keys.list_get(0).unwrap(), Value::Integer(1));
+        assert_eq!(keys.list_get(1).unwrap(), Value::Integer(2));
 
         let values = dict.dict_values().unwrap();
-        assert_eq!(values.array_get(0).unwrap(), Value::Integer(10));
-        assert_eq!(values.array_get(1).unwrap(), Value::Integer(20));
+        assert_eq!(values.list_get(0).unwrap(), Value::Integer(10));
+        assert_eq!(values.list_get(1).unwrap(), Value::Integer(20));
 
         let entries = dict.dict_items().unwrap();
-        assert_eq!(entries.array_len().unwrap(), 2);
-        let first = entries.array_get(0).unwrap();
-        assert_eq!(first.array_get(0).unwrap(), Value::Integer(1));
-        assert_eq!(first.array_get(1).unwrap(), Value::Integer(10));
+        assert_eq!(entries.list_len().unwrap(), 2);
+        let first = entries.list_get(0).unwrap();
+        assert_eq!(first.list_get(0).unwrap(), Value::Integer(1));
+        assert_eq!(first.list_get(1).unwrap(), Value::Integer(10));
     }
 
     #[test]

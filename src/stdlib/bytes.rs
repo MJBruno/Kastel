@@ -115,7 +115,7 @@ fn native_to_list(args: &[Value]) -> Result<Value, RuntimeError> {
             .into_iter()
             .map(|byte| Value::Integer(i64::from(byte))),
     );
-    Ok(Value::new_array(values))
+    Ok(Value::new_list(values))
 }
 
 /// Dispatcher pour les méthodes d'une valeur immuable `Bytes`.

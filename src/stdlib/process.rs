@@ -37,7 +37,7 @@ fn expect_string(value: &Value) -> Result<String, RuntimeError> {
     value.as_string_value().ok_or(RuntimeError::TypeError)
 }
 
-fn expect_string_array(value: &Value) -> Result<Vec<String>, RuntimeError> {
+fn expect_string_list(value: &Value) -> Result<Vec<String>, RuntimeError> {
     match value {
         Value::Object(handle) => match &*handle.borrow() {
             crate::runtime::object::Object::List(items) => {
@@ -151,7 +151,7 @@ pub fn native_process_run(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let program = expect_string(&args[0])?;
-    let arguments = expect_string_array(&args[1])?;
+    let arguments = expect_string_list(&args[1])?;
     let timeout_ms = match args.get(2) {
         None => DEFAULT_PROCESS_TIMEOUT_MS,
         Some(Value::Integer(milliseconds))
@@ -325,7 +325,7 @@ mod tests {
     }
 
     fn strings(values: &[&str]) -> Value {
-        Value::new_array(values.iter().map(|value| string(value)).collect())
+        Value::new_list(values.iter().map(|value| string(value)).collect())
     }
 
     #[test]

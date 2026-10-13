@@ -91,14 +91,14 @@ pub enum Pattern {
     },
 
     /// `[x, y, _]`
-    Array(Vec<Pattern>),
+    List(Vec<Pattern>),
 
     /// `[x, y, ..]` — correspond à une liste dont les premiers éléments
     /// correspondent exactement aux patterns donnés ; le reste est ignoré.
     /// Cette forme volontairement simple couvre le cas le plus utile de
     /// slice-pattern Rust sans introduire immédiatement `@`/patterns rest
     /// liés à une sous-liste.
-    ArrayRest(Vec<Pattern>),
+    ListRest(Vec<Pattern>),
 
     /// `(a, b, c)`
     Tuple(Vec<Pattern>),
@@ -435,7 +435,7 @@ pub enum Expression {
     },
 
     SelfValue,
-    Array(Vec<Expression>),
+    List(Vec<Expression>),
 
     /// `(a, b, c)`, `(a,)` (tuple à un élément), `()` (tuple vide).
     /// Se distingue d'une simple expression parenthésée `(a)` par la

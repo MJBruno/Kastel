@@ -134,9 +134,9 @@ let values = local_shadow();
     result.expect("les bindings utilisateur doivent masquer les intrinsèques homonymes");
 
     assert_eq!(integer(global(&vm, "a")), 42);
-    assert_eq!(integer(global(&vm, "values").array_get(0).unwrap()), 42);
-    assert_eq!(integer(global(&vm, "values").array_get(1).unwrap()), 42);
-    assert_eq!(integer(global(&vm, "values").array_get(2).unwrap()), 7);
+    assert_eq!(integer(global(&vm, "values").list_get(0).unwrap()), 42);
+    assert_eq!(integer(global(&vm, "values").list_get(1).unwrap()), 42);
+    assert_eq!(integer(global(&vm, "values").list_get(2).unwrap()), 7);
 }
 
 // ============================================================
@@ -281,10 +281,10 @@ fn marking_a_very_deep_structure_does_not_overflow_the_stack() {
     // 100 000 tableaux imbriqués : le marquage récursif d'origine faisait
     // déborder la pile ; il est désormais itératif.
     on_big_stack(|| {
-        let mut value = Value::new_array(Vec::new());
+        let mut value = Value::new_list(Vec::new());
 
         for _ in 0..100_000 {
-            value = Value::new_array(vec![value]);
+            value = Value::new_list(vec![value]);
         }
 
         let stack = vec![value.clone()];
@@ -402,7 +402,7 @@ fn a_very_long_operator_chain_is_rejected_by_the_compiler() {
 // ============================================================
 
 #[test]
-fn displaying_a_cyclic_array_terminates() {
+fn displaying_a_cyclic_list_terminates() {
     let shown = on_big_stack(|| {
         let (vm, result) = run_script(
             r#"
@@ -421,7 +421,7 @@ let s = str(a);
 }
 
 #[test]
-fn json_encode_of_a_cyclic_array_is_an_error_not_a_crash() {
+fn json_encode_of_a_cyclic_list_is_an_error_not_a_crash() {
     let outcome = on_big_stack(|| {
         let (_vm, result) = run_script(
             r#"

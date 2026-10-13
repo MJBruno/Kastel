@@ -87,15 +87,15 @@ fn string(vm: &VirtualMachine, name: &str) -> String {
         .unwrap_or_else(|| panic!("{name}: chaîne attendue"))
 }
 
-fn array_len(vm: &VirtualMachine, name: &str) -> usize {
+fn list_len(vm: &VirtualMachine, name: &str) -> usize {
     global(vm, name)
-        .array_len()
+        .list_len()
         .expect("la globale doit être un tableau")
 }
 
 fn integer_at(vm: &VirtualMachine, name: &str, index: usize) -> i64 {
     match global(vm, name)
-        .array_get(index)
+        .list_get(index)
         .expect("index de tableau valide attendu")
     {
         Value::Integer(value) => value,
@@ -105,7 +105,7 @@ fn integer_at(vm: &VirtualMachine, name: &str, index: usize) -> i64 {
 
 fn string_at(vm: &VirtualMachine, name: &str, index: usize) -> String {
     global(vm, name)
-        .array_get(index)
+        .list_get(index)
         .expect("index de tableau valide attendu")
         .as_string_value()
         .unwrap_or_else(|| panic!("{name}[{index}]: chaîne attendue"))
@@ -113,7 +113,7 @@ fn string_at(vm: &VirtualMachine, name: &str, index: usize) -> String {
 
 fn boolean_at(vm: &VirtualMachine, name: &str, index: usize) -> bool {
     match global(vm, name)
-        .array_get(index)
+        .list_get(index)
         .expect("index de tableau valide attendu")
     {
         Value::Boolean(value) => value,
@@ -247,7 +247,7 @@ fn yield_is_cooperative_and_preserves_fifo_ready_order() {
     );
 
     result.expect("yield doit laisser le scheduler reprendre la main");
-    assert_eq!(array_len(&vm, "order"), 4);
+    assert_eq!(list_len(&vm, "order"), 4);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 11);
@@ -298,7 +298,7 @@ fn detached_tasks_are_drained_before_vm_shutdown() {
     );
 
     result.expect("une tâche détachée doit être drainée avant l'arrêt de la VM");
-    assert_eq!(array_len(&vm, "completed"), 1);
+    assert_eq!(list_len(&vm, "completed"), 1);
     assert_eq!(integer_at(&vm, "completed", 0), 42);
 }
 
@@ -398,7 +398,7 @@ fn multiple_awaiters_are_woken_when_the_target_task_finishes() {
     assert_eq!(integer(&vm, "va"), 9);
     assert_eq!(integer(&vm, "vb"), 9);
 
-    assert_eq!(array_len(&vm, "output"), 2);
+    assert_eq!(list_len(&vm, "output"), 2);
     assert_eq!(
         integer_at(&vm, "output", 0) + integer_at(&vm, "output", 1),
         21
@@ -490,7 +490,7 @@ fn cancelled_channel_sender_is_removed_from_wait_queue() {
     );
 
     result.expect("l'annulation d'un sender bloqué doit nettoyer son attente");
-    assert_eq!(array_len(&vm, "results"), 5);
+    assert_eq!(list_len(&vm, "results"), 5);
     assert_eq!(string_at(&vm, "results", 0), "waiting");
     assert!(boolean_at(&vm, "results", 1));
     assert_eq!(integer_at(&vm, "results", 2), 1);
@@ -557,7 +557,7 @@ fn cancellation_runs_finally_and_releases_mutex() {
     assert_eq!(string(&vm, "waiter_waiting"), "waiting");
     assert!(boolean(&vm, "owner_cancelled"));
     assert!(!boolean(&vm, "locked"));
-    assert_eq!(array_len(&vm, "order"), 3);
+    assert_eq!(list_len(&vm, "order"), 3);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 3);
@@ -686,11 +686,11 @@ fn blocked_senders_are_released_in_fifo_order() {
     );
 
     result.expect("les senders bloqués doivent respecter une attente FIFO");
-    assert_eq!(array_len(&vm, "received"), 3);
+    assert_eq!(list_len(&vm, "received"), 3);
     assert_eq!(integer_at(&vm, "received", 0), 1);
     assert_eq!(integer_at(&vm, "received", 1), 2);
     assert_eq!(integer_at(&vm, "received", 2), 3);
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 2);
     assert_eq!(integer_at(&vm, "order", 1), 3);
 }
@@ -723,7 +723,7 @@ fn blocked_receivers_are_released_in_fifo_order() {
     );
 
     result.expect("les receivers doivent respecter une attente FIFO");
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 10);
     assert_eq!(integer_at(&vm, "order", 1), 20);
 }
@@ -976,7 +976,7 @@ fn mutex_waiters_are_released_in_fifo_order() {
     );
 
     result.expect("les waiters du mutex doivent rester FIFO");
-    assert_eq!(array_len(&vm, "order"), 3);
+    assert_eq!(list_len(&vm, "order"), 3);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 3);
@@ -1010,7 +1010,7 @@ fn mutex_is_released_automatically_when_owner_task_completes() {
     );
 
     result.expect("un mutex doit être libéré lorsqu'une tâche se termine en le tenant");
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert!(!boolean(&vm, "locked"));
@@ -1064,10 +1064,10 @@ fn rwlock_allows_multiple_readers_and_tracks_reader_count() {
     );
 
     result.expect("un RwLock doit autoriser plusieurs lecteurs");
-    assert_eq!(array_len(&vm, "counts"), 2);
+    assert_eq!(list_len(&vm, "counts"), 2);
     assert_eq!(integer_at(&vm, "counts", 0), 1);
     assert_eq!(integer_at(&vm, "counts", 1), 2);
-    assert_eq!(array_len(&vm, "order"), 4);
+    assert_eq!(list_len(&vm, "order"), 4);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 11);
@@ -1105,7 +1105,7 @@ fn rwlock_writer_waits_for_readers_and_is_woken_after_release() {
     );
 
     result.expect("un écrivain doit attendre les lecteurs actifs");
-    assert_eq!(array_len(&vm, "order"), 3);
+    assert_eq!(list_len(&vm, "order"), 3);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 3);
@@ -1134,7 +1134,7 @@ fn rwlock_try_methods_respect_current_ownership() {
     );
 
     result.expect("les opérations try_* du RwLock doivent être cohérentes");
-    assert_eq!(array_len(&vm, "results"), 3);
+    assert_eq!(list_len(&vm, "results"), 3);
     assert!(!boolean_at(&vm, "results", 0));
     assert!(boolean_at(&vm, "results", 1));
     assert!(boolean_at(&vm, "results", 2));
@@ -1159,7 +1159,7 @@ fn rwlock_try_read_lock_acquires_when_no_writer_is_present() {
     );
 
     result.expect("try_read_lock doit être non bloquant");
-    assert_eq!(array_len(&vm, "result"), 2);
+    assert_eq!(list_len(&vm, "result"), 2);
     assert!(boolean_at(&vm, "result", 0));
     assert_eq!(integer_at(&vm, "result", 1), 1);
 }
@@ -1193,7 +1193,7 @@ fn rwlock_is_released_automatically_when_owner_task_completes() {
     );
 
     result.expect("un RwLock doit être libéré à la terminaison du propriétaire");
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert!(!boolean(&vm, "read_locked"));
@@ -1275,7 +1275,7 @@ fn semaphore_try_acquire_and_release_update_available_permits() {
 
     result.expect("un sémaphore doit rendre et reprendre ses permis");
     assert_eq!(integer(&vm, "available"), 1);
-    assert_eq!(array_len(&vm, "results"), 3);
+    assert_eq!(list_len(&vm, "results"), 3);
     assert_eq!(integer_at(&vm, "results", 0), 1);
     assert_eq!(integer_at(&vm, "results", 1), 0);
     assert_eq!(integer_at(&vm, "results", 2), 1);
@@ -1305,7 +1305,7 @@ fn semaphore_waiters_are_released_in_fifo_order() {
     );
 
     result.expect("les acquisitions bloquantes du sémaphore doivent rester FIFO");
-    assert_eq!(array_len(&vm, "order"), 3);
+    assert_eq!(list_len(&vm, "order"), 3);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 3);
@@ -1357,7 +1357,7 @@ fn cancelling_a_semaphore_owner_releases_its_permit() {
 
     result.expect("l'annulation doit libérer les permis détenus");
     assert!(boolean(&vm, "owner_cancelled"));
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 3);
     assert_eq!(integer(&vm, "available"), 1);
@@ -1391,7 +1391,7 @@ fn semaphore_is_released_automatically_when_owner_task_completes() {
     );
 
     result.expect("un sémaphore doit être libéré à la terminaison du propriétaire");
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer(&vm, "available"), 1);
@@ -1455,7 +1455,7 @@ fn wait_group_blocks_until_all_workers_finish() {
     result.expect("wait_group doit réveiller le waiter au dernier done");
     assert!(boolean(&vm, "done"));
     assert_eq!(integer(&vm, "count"), 0);
-    assert_eq!(array_len(&vm, "order"), 3);
+    assert_eq!(list_len(&vm, "order"), 3);
     assert_eq!(integer_at(&vm, "order", 0), 1);
     assert_eq!(integer_at(&vm, "order", 1), 2);
     assert_eq!(integer_at(&vm, "order", 2), 99);
@@ -1564,7 +1564,7 @@ fn barrier_releases_a_generation_and_is_reusable() {
     assert_eq!(integer(&vm, "arrived"), 0);
     assert!(!boolean(&vm, "broken"));
     assert_eq!(integer(&vm, "parties"), 2);
-    assert_eq!(array_len(&vm, "order"), 4);
+    assert_eq!(list_len(&vm, "order"), 4);
     assert_eq!(integer_at(&vm, "order", 0) + integer_at(&vm, "order", 1), 3);
     assert_eq!(
         integer_at(&vm, "order", 2) + integer_at(&vm, "order", 3),
@@ -1672,7 +1672,7 @@ fn event_is_sticky_until_reset_and_wakes_all_waiters() {
     assert!(!boolean(&vm, "before"));
     assert!(boolean(&vm, "after_set"));
     assert!(!boolean(&vm, "after_reset"));
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0) + integer_at(&vm, "order", 1), 3);
 }
 
@@ -1715,7 +1715,7 @@ fn condvar_notify_one_reacquires_the_associated_mutex() {
     result.expect("notify_one doit réveiller un waiter puis lui rendre le mutex");
     assert_eq!(integer(&vm, "waiter_count_before"), 1);
     assert_eq!(integer(&vm, "waiter_count_after"), 0);
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0), 2);
     assert_eq!(integer_at(&vm, "order", 1), 1);
 }
@@ -1754,7 +1754,7 @@ fn condvar_notify_all_wakes_all_waiters() {
 
     result.expect("notify_all doit réveiller tous les waiters");
     assert_eq!(integer(&vm, "waiter_count_before"), 2);
-    assert_eq!(array_len(&vm, "order"), 2);
+    assert_eq!(list_len(&vm, "order"), 2);
     assert_eq!(integer_at(&vm, "order", 0) + integer_at(&vm, "order", 1), 3);
 }
 
@@ -2139,7 +2139,7 @@ fn bounded_channel_producer_consumer_keeps_order_and_count() {
     );
 
     result.expect("producteur/consommateur sur canal borné");
-    assert_eq!(array_len(&vm, "received"), 100);
+    assert_eq!(list_len(&vm, "received"), 100);
     assert!(boolean(&vm, "ordered"));
 }
 
@@ -2384,7 +2384,7 @@ fn an_unjoined_failing_task_does_not_stop_the_other_tasks() {
     );
 
     result.expect("l'échec d'une tâche non jointe ne doit pas faire échouer le programme");
-    assert_eq!(array_len(&vm, "done"), 1);
+    assert_eq!(list_len(&vm, "done"), 1);
 }
 
 #[test]

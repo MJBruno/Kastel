@@ -289,7 +289,7 @@ impl Compiler {
 
             Pattern::Binding(name) => self.compile_local_var(name, Some(source), true),
 
-            Pattern::Tuple(patterns) | Pattern::Array(patterns) | Pattern::ArrayRest(patterns) => {
+            Pattern::Tuple(patterns) | Pattern::List(patterns) | Pattern::ListRest(patterns) => {
                 for (index, child) in patterns.iter().enumerate() {
                     let index_expression = Expression::Literal(Literal::Integer(index as i64));
                     let element = Expression::Index {

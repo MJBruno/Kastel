@@ -753,8 +753,8 @@ impl TypeChecker {
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| ty.clone()),
-            Type::Array(element) => {
-                Type::Array(Box::new(Self::substitute_type(element, substitutions)))
+            Type::List(element) => {
+                Type::List(Box::new(Self::substitute_type(element, substitutions)))
             }
             Type::Dict(key, value) => Type::Dict(
                 Box::new(Self::substitute_type(key, substitutions)),
@@ -1043,7 +1043,7 @@ impl TypeChecker {
             "iter" => Some(method(Vec::new(), iterator_type(element.clone()))),
             "take" | "skip" => Some(method(vec![Type::Int], iterator_type(element.clone()))),
             "collect" | "to_list" => {
-                Some(method(Vec::new(), Type::Array(Box::new(element.clone()))))
+                Some(method(Vec::new(), Type::List(Box::new(element.clone()))))
             }
             "count" => Some(method(Vec::new(), Type::Int)),
             "any" | "all" => Some(method(
@@ -1686,7 +1686,7 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            Expression::Array(elements) | Expression::Tuple(elements) => {
+            Expression::List(elements) | Expression::Tuple(elements) => {
                 for element in elements {
                     self.validate_alias_constraints_in_expression(
                         element,
@@ -2394,7 +2394,7 @@ impl TypeChecker {
                     )?;
                 }
             }
-            Type::Array(element) | Type::Set(element) => {
+            Type::List(element) | Type::Set(element) => {
                 self.validate_type_constraints_in_context(
                     element,
                     active_constraints,
@@ -3622,7 +3622,7 @@ impl TypeChecker {
                     self.import_type_dependencies_inner(interface, argument, visited);
                 }
             }
-            Type::Array(element) | Type::Set(element) => {
+            Type::List(element) | Type::Set(element) => {
                 self.import_type_dependencies_inner(interface, element, visited);
             }
             Type::Dict(key, value) => {
@@ -4275,7 +4275,7 @@ impl TypeChecker {
                 let index_type = self.check_expression(index)?;
 
                 match object_type {
-                    Type::Array(_) | Type::ArrayDynamic | Type::Tuple(_) | Type::TupleDynamic => {
+                    Type::List(_) | Type::ListDynamic | Type::Tuple(_) | Type::TupleDynamic => {
                         if !matches!(index_type, Type::Int | Type::Float | Type::Dynamic) {
                             return Err(CompileError::TypeMismatch {
                                 expected: "int".to_string(),
@@ -4480,9 +4480,9 @@ impl TypeChecker {
                 Ok(return_type)
             }
 
-            Expression::Array(elements) => {
+            Expression::List(elements) => {
                 if elements.is_empty() {
-                    return Ok(Type::Array(Box::new(Type::Dynamic)));
+                    return Ok(Type::List(Box::new(Type::Dynamic)));
                 }
 
                 let mut element_type = self.check_expression(&elements[0])?;
@@ -4490,7 +4490,7 @@ impl TypeChecker {
                     let next = self.check_expression(element)?;
                     element_type = element_type.merge(&next);
                 }
-                Ok(Type::Array(Box::new(element_type)))
+                Ok(Type::List(Box::new(element_type)))
             }
 
             Expression::Tuple(elements) => {
@@ -4531,7 +4531,7 @@ impl TypeChecker {
                 let index_type = self.check_expression(index)?;
 
                 match object_type {
-                    Type::Array(_) | Type::ArrayDynamic | Type::Tuple(_) | Type::TupleDynamic => {
+                    Type::List(_) | Type::ListDynamic | Type::Tuple(_) | Type::TupleDynamic => {
                         if !matches!(index_type, Type::Int | Type::Float | Type::Dynamic) {
                             return Err(CompileError::TypeMismatch {
                                 expected: "int".to_string(),
@@ -5134,8 +5134,8 @@ impl TypeChecker {
             // signalés. Les méthodes standard typées sont traitées à
             // l'appel (voir `Expression::Call`), car `d.size` peut être une
             // clé de dict.
-            Type::Array(_)
-            | Type::ArrayDynamic
+            Type::List(_)
+            | Type::ListDynamic
             | Type::Dict(_, _)
             | Type::DictDynamic
             | Type::Tuple(_)
@@ -5530,7 +5530,7 @@ impl TypeChecker {
                 };
 
                 match &channels_type {
-                    Type::Array(element_type) => {
+                    Type::List(element_type) => {
                         if !is_select_case(element_type) {
                             return Err(CompileError::WrongArgumentType {
                                 function: spec.name.into(),
@@ -5543,7 +5543,7 @@ impl TypeChecker {
                         }
                         validate_select_case(self, element_type)?;
                     }
-                    Type::ArrayDynamic | Type::Dynamic => {}
+                    Type::ListDynamic | Type::Dynamic => {}
                     _ => {
                         return Err(CompileError::WrongArgumentType {
                             function: spec.name.into(),
@@ -5675,8 +5675,8 @@ impl TypeChecker {
                 let arguments_type = self.check_expression(&arguments[1])?;
                 let string_like = |ty: &Type| matches!(ty, Type::Str | Type::Dynamic);
                 let valid_arguments = match &arguments_type {
-                    Type::Array(element_type) => string_like(element_type),
-                    Type::ArrayDynamic | Type::TupleDynamic | Type::Dynamic => true,
+                    Type::List(element_type) => string_like(element_type),
+                    Type::ListDynamic | Type::TupleDynamic | Type::Dynamic => true,
                     Type::Tuple(elements) => elements.iter().all(string_like),
                     _ => false,
                 };
@@ -5861,7 +5861,7 @@ impl TypeChecker {
             )?));
         }
 
-        // Array, Dict, Tuple, String, Range : méthodes standard.
+        // List, Dict, Tuple, String, Range : méthodes standard.
         if let Some(replacement) = object_type.renamed_member(member_name) {
             return Err(CompileError::RenamedMember {
                 name: member_name.to_string(),
@@ -6205,8 +6205,8 @@ impl TypeChecker {
     fn substitute_self_type(ty: &Type, concrete: &Type) -> Type {
         match ty {
             Type::SelfType => concrete.clone(),
-            Type::Array(element) => {
-                Type::Array(Box::new(Self::substitute_self_type(element, concrete)))
+            Type::List(element) => {
+                Type::List(Box::new(Self::substitute_self_type(element, concrete)))
             }
             Type::Dict(key, value) => Type::Dict(
                 Box::new(Self::substitute_self_type(key, concrete)),
@@ -6339,8 +6339,8 @@ impl TypeChecker {
                     true
                 }
             }
-            Type::Array(expected) => {
-                matches!(actual, Type::Array(actual) if Self::infer_generic_bindings(expected, actual, bindings, generic_params))
+            Type::List(expected) => {
+                matches!(actual, Type::List(actual) if Self::infer_generic_bindings(expected, actual, bindings, generic_params))
             }
             Type::Dict(expected_key, expected_value) => {
                 matches!(actual, Type::Dict(actual_key, actual_value) if Self::infer_generic_bindings(expected_key, actual_key, bindings, generic_params) && Self::infer_generic_bindings(expected_value, actual_value, bindings, generic_params))
@@ -6872,7 +6872,7 @@ impl TypeChecker {
                 Ok(HashMap::new())
             }
 
-            Pattern::Array(patterns) | Pattern::ArrayRest(patterns) => {
+            Pattern::List(patterns) | Pattern::ListRest(patterns) => {
                 let element_type = self.pattern_list_element_type(matched_type)?;
                 let mut bindings = HashMap::new();
 
@@ -6982,7 +6982,7 @@ impl TypeChecker {
         match pattern {
             Pattern::Wildcard | Pattern::Binding(_) => Ok(()),
 
-            Pattern::Tuple(patterns) | Pattern::Array(patterns) | Pattern::ArrayRest(patterns) => {
+            Pattern::Tuple(patterns) | Pattern::List(patterns) | Pattern::ListRest(patterns) => {
                 for pattern in patterns {
                     self.ensure_irrefutable_for_pattern(pattern)?;
                 }
@@ -7018,8 +7018,8 @@ impl TypeChecker {
 
     fn pattern_list_element_type(&self, matched_type: &Type) -> Result<Type, CompileError> {
         match matched_type {
-            Type::Array(element) => Ok((**element).clone()),
-            Type::ArrayDynamic | Type::Dynamic | Type::Union(_) => Ok(matched_type.element_type()),
+            Type::List(element) => Ok((**element).clone()),
+            Type::ListDynamic | Type::Dynamic | Type::Union(_) => Ok(matched_type.element_type()),
             _ => Err(CompileError::InvalidPattern(format!(
                 "un pattern de liste ne peut pas être appliqué au type '{matched_type}'"
             ))),

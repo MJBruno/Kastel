@@ -251,12 +251,12 @@ impl VirtualMachine {
             }
 
             // ========================================================
-            // ARRAYS
+            // LISTS
             // ========================================================
-            OpCode::Array => {
+            OpCode::List => {
                 let count = self.read_byte()? as usize;
 
-                self.op_array(count)?;
+                self.op_list(count)?;
                 Ok(false)
             }
 
@@ -276,7 +276,7 @@ impl VirtualMachine {
                     match &*object {
                         Object::List(_) => {
                             drop(object);
-                            self.op_get_array_index()?;
+                            self.op_get_list_index()?;
                         }
 
                         Object::Tuple(_) => {
@@ -319,7 +319,7 @@ impl VirtualMachine {
                     match &*object {
                         Object::List(_) => {
                             drop(object);
-                            self.op_set_array_index()?;
+                            self.op_set_list_index()?;
                         }
 
                         Object::Tuple(_) => {
@@ -350,8 +350,8 @@ impl VirtualMachine {
                 Ok(false)
             }
 
-            OpCode::ArrayLength => {
-                self.op_array_length()?;
+            OpCode::ListLength => {
+                self.op_list_length()?;
                 Ok(false)
             }
 

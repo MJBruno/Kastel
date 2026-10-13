@@ -385,7 +385,7 @@ fn build_specs() -> Vec<NativeSpec> {
         Arity::Range { min: 1, max: 3 },
         NativeCallBehavior::RangeConstructor,
     ));
-    specs.push(runtime("list", unary(Dynamic, ArrayDynamic)));
+    specs.push(runtime("list", unary(Dynamic, ListDynamic)));
 
     // Debug.
     specs.push(runtime("inspect", unary(Dynamic, Str)));
@@ -404,7 +404,7 @@ fn build_specs() -> Vec<NativeSpec> {
         ("text".into(), Str),
         (
             "groups".into(),
-            Array(Box::new(Generic {
+            List(Box::new(Generic {
                 name: "Option".into(),
                 arguments: vec![Str],
             })),
@@ -443,7 +443,7 @@ fn build_specs() -> Vec<NativeSpec> {
             &[Str, Str],
             Generic {
                 name: "Result".into(),
-                arguments: vec![Array(Box::new(regex_match.clone())), Str],
+                arguments: vec![List(Box::new(regex_match.clone())), Str],
             },
         ),
     ));
@@ -463,7 +463,7 @@ fn build_specs() -> Vec<NativeSpec> {
             &[Str, Str],
             Generic {
                 name: "Result".into(),
-                arguments: vec![Array(Box::new(Str)), Str],
+                arguments: vec![List(Box::new(Str)), Str],
             },
         ),
     ));
@@ -474,7 +474,7 @@ fn build_specs() -> Vec<NativeSpec> {
     let http_response = Record(vec![
         ("status".into(), Int),
         ("headers".into(), Dict(Box::new(Str), Box::new(Str))),
-        ("body".into(), Array(Box::new(Int))),
+        ("body".into(), List(Box::new(Int))),
         ("version".into(), Str),
         ("reason".into(), Str),
     ]);
@@ -489,12 +489,12 @@ fn build_specs() -> Vec<NativeSpec> {
 
     // Fichiers.
     specs.push(runtime("file_read", unary(Str, Str)));
-    specs.push(runtime("file_read_lines", unary(Str, Array(Box::new(Str)))));
-    specs.push(runtime("file_read_bytes", unary(Str, Array(Box::new(Int)))));
+    specs.push(runtime("file_read_lines", unary(Str, List(Box::new(Str)))));
+    specs.push(runtime("file_read_bytes", unary(Str, List(Box::new(Int)))));
     specs.push(runtime("file_write", function(&[Str, Str], None)));
     specs.push(runtime(
         "file_write_bytes",
-        function(&[Str, Array(Box::new(Int))], None),
+        function(&[Str, List(Box::new(Int))], None),
     ));
     specs.push(runtime("file_append", function(&[Str, Str], None)));
     specs.push(runtime("file_exists", unary(Str, Bool)));
@@ -520,7 +520,7 @@ fn build_specs() -> Vec<NativeSpec> {
     specs.push(runtime("file_create_dir_all", unary(Str, None)));
     specs.push(runtime("file_remove_dir", unary(Str, None)));
     specs.push(runtime("file_remove_dir_all", unary(Str, None)));
-    specs.push(runtime("file_read_dir", unary(Str, Array(Box::new(Str)))));
+    specs.push(runtime("file_read_dir", unary(Str, List(Box::new(Str)))));
 
     // Handles persistants et flux tamponnés pour std.io.
     specs.push(runtime("io_file_open", unary(Str, Named("File".into()))));
@@ -576,7 +576,7 @@ fn build_specs() -> Vec<NativeSpec> {
     // OS.
     specs.push(runtime("os_name", function(&[], Str)));
     specs.push(runtime("os_arch", function(&[], Str)));
-    specs.push(runtime("args", function(&[], Array(Box::new(Str)))));
+    specs.push(runtime("args", function(&[], List(Box::new(Str)))));
     specs.push(runtime_with_arity(
         "exit",
         Dynamic,
@@ -647,11 +647,11 @@ fn build_specs() -> Vec<NativeSpec> {
     ));
     specs.push(runtime(
         "resolve",
-        function(&[Str, Int], Array(Box::new(Named("SocketAddr".into())))),
+        function(&[Str, Int], List(Box::new(Named("SocketAddr".into())))),
     ));
     specs.push(runtime(
         "resolve_addr",
-        unary(Str, Array(Box::new(Named("SocketAddr".into())))),
+        unary(Str, List(Box::new(Named("SocketAddr".into())))),
     ));
     specs.push(runtime(
         "tcp_connect",
@@ -685,7 +685,7 @@ fn build_specs() -> Vec<NativeSpec> {
         unary(Named("SocketAddr".into()), Named("UdpSocket".into())),
     ));
 
-    // Processus externes. Le second argument accepte Array<str> ou Tuple<str>
+    // Processus externes. Le second argument accepte List<str> ou Tuple<str>
     // au runtime ; Dynamic représente correctement cette surface polymorphe
     // tant que Kastel ne possède pas de type séquence commun.
     specs.push(runtime_with_behavior(
@@ -986,7 +986,7 @@ mod tests {
                 is_async: false,
                 generic_constraints: vec![],
                 params: vec![Str],
-                return_type: Box::new(Array(Box::new(Str))),
+                return_type: Box::new(List(Box::new(Str))),
             }))
         );
         assert_eq!(
@@ -996,7 +996,7 @@ mod tests {
                 is_async: false,
                 generic_constraints: vec![],
                 params: vec![Str],
-                return_type: Box::new(Array(Box::new(Int))),
+                return_type: Box::new(List(Box::new(Int))),
             }))
         );
         assert_eq!(
@@ -1015,7 +1015,7 @@ mod tests {
                 generic_params: vec![],
                 is_async: false,
                 generic_constraints: vec![],
-                params: vec![Str, Array(Box::new(Int))],
+                params: vec![Str, List(Box::new(Int))],
                 return_type: Box::new(None),
             }))
         );
@@ -1148,7 +1148,7 @@ mod tests {
             ("text".into(), Str),
             (
                 "groups".into(),
-                Array(Box::new(Generic {
+                List(Box::new(Generic {
                     name: "Option".into(),
                     arguments: vec![Str],
                 })),

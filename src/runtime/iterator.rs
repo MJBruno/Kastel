@@ -6,7 +6,7 @@
 //
 // Sources natives :
 //   - Range
-//   - Array
+//   - List
 //
 // Adaptateurs paresseux :
 //   - Map
@@ -34,8 +34,8 @@ pub enum IteratorKind {
         step: f64,
     },
 
-    Array {
-        array: Gc<Object>,
+    List {
+        list: Gc<Object>,
         index: usize,
     },
 
@@ -110,8 +110,8 @@ impl IteratorState {
         match &self.kind {
             IteratorKind::Range { .. } => {}
 
-            IteratorKind::Array { array, .. } => {
-                let value = Value::Object(array.clone());
+            IteratorKind::List { list, .. } => {
+                let value = Value::Object(list.clone());
                 visit(&value);
             }
 
@@ -175,8 +175,8 @@ impl Value {
         }))
     }
 
-    fn new_array_iterator(array: Gc<Object>) -> Value {
-        Self::new_iterator(IteratorState::new(IteratorKind::Array { array, index: 0 }))
+    fn new_list_iterator(list: Gc<Object>) -> Value {
+        Self::new_iterator(IteratorState::new(IteratorKind::List { list, index: 0 }))
     }
 
     // ============================================================
@@ -222,7 +222,7 @@ impl Value {
     /// Convertit une valeur en itérateur à état.
     ///
     /// Range  -> nouvel itérateur
-    /// Array  -> nouvel itérateur
+    /// List  -> nouvel itérateur
     /// Iterator -> lui-même
     pub fn to_iterator(&self) -> Result<Value, RuntimeError> {
         match self {
@@ -244,14 +244,14 @@ impl Value {
                     Object::Iterator(_) => Ok(self.clone()),
 
                     // -----------------------------------------------
-                    // ARRAY / TUPLE
+                    // LIST / TUPLE
                     //
-                    // Un tuple s'itère exactement comme un array (même
+                    // Un tuple s'itère exactement comme un list (même
                     // représentation `Vec<Value>` en lecture) : on
-                    // réutilise donc le même IteratorKind::Array.
+                    // réutilise donc le même IteratorKind::List.
                     // -----------------------------------------------
                     Object::List(_) | Object::Tuple(_) | Object::Set(_) => {
-                        Ok(Value::new_array_iterator(handle.clone()))
+                        Ok(Value::new_list_iterator(handle.clone()))
                     }
 
                     // -----------------------------------------------
@@ -355,10 +355,10 @@ impl Value {
 
                 Ok(*index < value.chars().count())
             }
-            IteratorKind::Array { array, index } => {
-                let array = array.borrow();
+            IteratorKind::List { list, index } => {
+                let list = list.borrow();
 
-                let length = match &*array {
+                let length = match &*list {
                     Object::List(elements) | Object::Tuple(elements) => elements.len(),
                     Object::Set(elements) => elements.len(),
                     _ => return Err(RuntimeError::TypeError),
@@ -431,12 +431,12 @@ impl Value {
             }
 
             // ============================================================
-            // ARRAY
+            // LIST
             // ============================================================
-            IteratorKind::Array { array, index } => {
-                let array = array.borrow();
+            IteratorKind::List { list, index } => {
+                let list = list.borrow();
 
-                let elements: &[Value] = match &*array {
+                let elements: &[Value] = match &*list {
                     Object::List(elements) | Object::Tuple(elements) => &elements[..],
                     Object::Set(elements) => &elements[..],
                     _ => return Err(RuntimeError::TypeError),
@@ -512,7 +512,7 @@ impl Value {
     }
 }
 
-// pub fn iterator_to_array(
+// pub fn iterator_to_list(
 //     value: &Value,
 //     vm: &mut crate::vm::machine::VirtualMachine,
 // ) -> Result<Value, RuntimeError> {
@@ -534,7 +534,7 @@ impl Value {
 //         }
 //     }
 
-//     Ok(Value::new_array(values))
+//     Ok(Value::new_list(values))
 // }
 // ================================================================
 //                     MATERIALISATION
@@ -550,11 +550,11 @@ pub(crate) const MAX_MATERIALIZED_ITERATOR_ELEMENTS: usize = 1_000_000;
 /// Les itérateurs fonctionnels sont exécutés par `iterator.collect()`
 /// au niveau VM. Si la limite ou une réservation est refusée, la prochaine
 /// valeur n'est pas consommée : l'erreur ne perd pas un élément de plus.
-pub fn drain_to_array(value: &Value) -> Result<Value, RuntimeError> {
-    drain_to_array_with_limit(value, MAX_MATERIALIZED_ITERATOR_ELEMENTS)
+pub fn drain_to_list(value: &Value) -> Result<Value, RuntimeError> {
+    drain_to_list_with_limit(value, MAX_MATERIALIZED_ITERATOR_ELEMENTS)
 }
 
-fn drain_to_array_with_limit(value: &Value, limit: usize) -> Result<Value, RuntimeError> {
+fn drain_to_list_with_limit(value: &Value, limit: usize) -> Result<Value, RuntimeError> {
     let iterator = value.to_iterator()?;
     let mut elements = Vec::new();
 
@@ -574,7 +574,7 @@ fn drain_to_array_with_limit(value: &Value, limit: usize) -> Result<Value, Runti
         elements.push(iterator.iterator_next()?);
     }
 
-    Ok(Value::new_array(elements))
+    Ok(Value::new_list(elements))
 }
 
 #[cfg(test)]
@@ -584,14 +584,14 @@ mod materialization_tests {
     #[test]
     fn iterator_materialization_accepts_the_exact_limit() {
         let iterator = Value::new_range(0.0, 3.0, 1.0).to_iterator().unwrap();
-        let result = drain_to_array_with_limit(&iterator, 3).unwrap();
-        assert_eq!(result.array_len().unwrap(), 3);
+        let result = drain_to_list_with_limit(&iterator, 3).unwrap();
+        assert_eq!(result.list_len().unwrap(), 3);
     }
 
     #[test]
     fn iterator_materialization_rejects_over_limit_without_consuming_next_value() {
         let iterator = Value::new_range(0.0, 4.0, 1.0).to_iterator().unwrap();
-        let error = drain_to_array_with_limit(&iterator, 3).unwrap_err();
+        let error = drain_to_list_with_limit(&iterator, 3).unwrap_err();
         assert!(matches!(
             error,
             RuntimeError::ResourceLimitExceeded { limit: 3, .. }

@@ -448,7 +448,7 @@ for (number, name) in pairs {
     }
 
     #[test]
-    fn array_is_shared_by_reference_copy_is_independent() {
+    fn list_is_shared_by_reference_copy_is_independent() {
         let (vm, result) = run_script(
             r#"
             let a = [1, 2, 3];

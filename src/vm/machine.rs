@@ -26,7 +26,7 @@ mod pattern_matching_tests;
 mod robustness_tests;
 
 pub mod arithmetic;
-pub mod arrays;
+pub mod lists;
 pub mod bytecode;
 pub mod calls;
 pub mod classes;

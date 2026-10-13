@@ -219,16 +219,16 @@ impl Compiler {
                 self.compile_call(callee, arguments, *line, *column)?;
             }
 
-            Expression::Array(elements) => {
+            Expression::List(elements) => {
                 if elements.len() > u8::MAX as usize {
-                    return Err(CompileError::TooManyArrayElements);
+                    return Err(CompileError::TooManyListElements);
                 }
 
                 for element in elements {
                     self.compile_expression(element)?;
                 }
 
-                self.emit_bytes(OpCode::Array, elements.len() as u8);
+                self.emit_bytes(OpCode::List, elements.len() as u8);
             }
 
             Expression::Tuple(elements) => {

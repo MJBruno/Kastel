@@ -92,7 +92,7 @@ pub enum Object {
     BufWriter(Rc<RefCell<crate::runtime::buffered_io::BufWriterState>>),
 
     /// Séquence ordonnée IMMUABLE, produite par un littéral `(a, b, c)`.
-    /// Même représentation mémoire qu'Array (un `Vec<Value>` suivi par
+    /// Même représentation mémoire qu'List (un `Vec<Value>` suivi par
     /// le GC), mais aucune méthode de mutation ne l'expose : voir
     /// `Value::new_tuple` / `Value::tuple_get` dans `runtime::value`.
     Tuple(Vec<Value>),
@@ -102,13 +102,13 @@ pub enum Object {
     /// Record : `{ name: "Bruno", age: 25 }`. Champs NOMMÉS (identifiants), en
     /// nombre FIXE, dans l'ordre de déclaration. Accès par `p.name` ; on peut
     /// modifier la valeur d'un champ existant mais pas en ajouter ni en
-    /// retirer (pour cela : `Dict`). Comme Array et Dict, c'est un objet
+    /// retirer (pour cela : `Dict`). Comme List et Dict, c'est un objet
     /// PARTAGÉ (`let b = a;` désigne le même record ; `a.copy()` le copie).
     Record(Vec<(String, Value)>),
 
     /// Ensemble MUTABLE d'éléments UNIQUES (`Set(1, 2, 3)`, `{1, 2, 3}`).
     ///
-    /// Même représentation qu'Array (`Vec<Value>` suivi par le GC), mais
+    /// Même représentation qu'List (`Vec<Value>` suivi par le GC), mais
     /// l'unicité est garantie par les seuls points d'entrée
     /// `Value::new_set` / `Value::set_add` (voir `runtime::value`). L'ordre
     /// d'insertion est conservé en interne, mais il ne fait PAS partie du

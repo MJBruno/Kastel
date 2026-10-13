@@ -30,7 +30,7 @@ pub fn native_keys(args: &[Value]) -> Result<Value, RuntimeError> {
         .map(|(name, _)| Value::new_string(name))
         .collect();
 
-    Ok(Value::new_array(names))
+    Ok(Value::new_list(names))
 }
 
 /// `values()` -> liste des valeurs, dans l'ordre de déclaration.
@@ -43,7 +43,7 @@ pub fn native_values(args: &[Value]) -> Result<Value, RuntimeError> {
         .map(|(_, value)| value)
         .collect();
 
-    Ok(Value::new_array(values))
+    Ok(Value::new_list(values))
 }
 
 /// `entries()` -> liste de paires `[nom, valeur]`.
@@ -53,10 +53,10 @@ pub fn native_entries(args: &[Value]) -> Result<Value, RuntimeError> {
     let entries = args[0]
         .record_fields()?
         .into_iter()
-        .map(|(name, value)| Value::new_array(vec![Value::new_string(name), value]))
+        .map(|(name, value)| Value::new_list(vec![Value::new_string(name), value]))
         .collect();
 
-    Ok(Value::new_array(entries))
+    Ok(Value::new_list(entries))
 }
 
 /// `copy()` -> nouveau record (copie superficielle) : `let b = a;` partage le

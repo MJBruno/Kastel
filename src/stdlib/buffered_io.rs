@@ -73,7 +73,7 @@ fn writer_handle(
 }
 
 fn bytes_value(bytes: Vec<u8>) -> Value {
-    Value::new_array(
+    Value::new_list(
         bytes
             .into_iter()
             .map(|byte| Value::Integer(i64::from(byte)))
@@ -672,7 +672,7 @@ mod tests {
         };
         let object = handle.borrow();
         let Object::List(values) = &*object else {
-            panic!("expected array object")
+            panic!("expected list object")
         };
         values
             .iter()
@@ -749,7 +749,7 @@ mod tests {
             "write_all",
             &[
                 writer.clone(),
-                Value::new_array(vec![Value::Integer(32), Value::Integer(33)]),
+                Value::new_list(vec![Value::Integer(32), Value::Integer(33)]),
             ],
         )
         .unwrap();

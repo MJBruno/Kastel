@@ -1040,7 +1040,7 @@ fn match_record(
             "text".into(),
             Value::new_string(char_slice(text, matched.start, matched.end)),
         ),
-        ("groups".into(), Value::new_array(groups)),
+        ("groups".into(), Value::new_list(groups)),
     ]))
 }
 
@@ -1213,7 +1213,7 @@ pub fn native_regex_find_all(args: &[Value]) -> Result<Value, RuntimeError> {
             Err(error) => return Ok(result_error(error.to_string())),
         }
     }
-    Ok(Value::new_ok(Value::new_array(records)))
+    Ok(Value::new_ok(Value::new_list(records)))
 }
 
 pub fn native_regex_replace(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -1290,7 +1290,7 @@ pub fn native_regex_split(args: &[Value]) -> Result<Value, RuntimeError> {
         cursor = matched.end;
     }
     pieces.push(Value::new_string(char_slice(&chars, cursor, chars.len())));
-    Ok(Value::new_ok(Value::new_array(pieces)))
+    Ok(Value::new_ok(Value::new_list(pieces)))
 }
 
 pub fn native_regex_escape(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -1402,11 +1402,11 @@ mod tests {
 
         let split = native_regex_split(&[s(",\\s*"), s("a, b,c")]).unwrap();
         let value = ok_value(split);
-        let Value::Object(array) = value else {
-            panic!("Array attendu");
+        let Value::Object(list) = value else {
+            panic!("List attendu");
         };
-        let Object::List(items) = &*array.borrow() else {
-            panic!("Array attendu");
+        let Object::List(items) = &*list.borrow() else {
+            panic!("List attendu");
         };
         let actual = items
             .iter()
@@ -1471,10 +1471,10 @@ mod tests {
         assert_eq!(matched.as_string_value().unwrap(), "123");
 
         let split = ok_value(native_regex_split(&[s(r"[0-9]+"), s("a123b45")]).unwrap());
-        let Value::Object(array) = split else {
+        let Value::Object(list) = split else {
             panic!();
         };
-        let Object::List(items) = &*array.borrow() else {
+        let Object::List(items) = &*list.borrow() else {
             panic!();
         };
         let actual = items

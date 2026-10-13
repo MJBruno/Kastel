@@ -1101,7 +1101,7 @@ impl Compiler {
                 Self::collect_pattern_binding_names(end, names);
             }
 
-            Pattern::Array(patterns) | Pattern::ArrayRest(patterns) | Pattern::Tuple(patterns) => {
+            Pattern::List(patterns) | Pattern::ListRest(patterns) | Pattern::Tuple(patterns) => {
                 for pattern in patterns {
                     Self::collect_pattern_binding_names(pattern, names);
                 }
@@ -1154,11 +1154,11 @@ impl Compiler {
                 inclusive,
             } => self.compile_range_pattern_expression(expression, start, end, *inclusive),
 
-            Pattern::Array(patterns) => {
+            Pattern::List(patterns) => {
                 self.compile_sequence_pattern_expression(expression, patterns, false)
             }
 
-            Pattern::ArrayRest(patterns) => {
+            Pattern::ListRest(patterns) => {
                 self.compile_sequence_pattern_expression(expression, patterns, true)
             }
 
@@ -1409,7 +1409,7 @@ impl Compiler {
     }
 
     // ============================================================
-    // ARRAY / TUPLE
+    // LIST / TUPLE
     // ============================================================
 
     fn compile_sequence_pattern_expression(
@@ -1427,7 +1427,7 @@ impl Compiler {
             // `[..]` accepte toute liste : après le guard de type, on n'a
             // aucun élément à vérifier et la longueur ne nous intéresse pas.
             self.compile_expression(expression)?;
-            self.emit_opcode(OpCode::ArrayLength);
+            self.emit_opcode(OpCode::ListLength);
             self.emit_opcode(OpCode::Pop);
             self.emit_opcode(OpCode::True);
 
@@ -1441,7 +1441,7 @@ impl Compiler {
         }
 
         self.compile_expression(expression)?;
-        self.emit_opcode(OpCode::ArrayLength);
+        self.emit_opcode(OpCode::ListLength);
 
         if rest {
             // length >= N  <=>  length > N - 1
@@ -1512,7 +1512,7 @@ impl Compiler {
         self.emit_opcode(OpCode::Pop);
 
         self.compile_expression(expression)?;
-        self.emit_opcode(OpCode::ArrayLength);
+        self.emit_opcode(OpCode::ListLength);
         let length_constant = self.make_constant(Value::Integer(patterns.len() as i64))?;
         self.emit_constant_op(OpCode::Constant, length_constant);
         self.emit_opcode(OpCode::Equal);

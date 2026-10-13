@@ -153,7 +153,7 @@ impl Parser {
             // ========================================================
             // TABLEAU / SLICE-PATTERN
             // ========================================================
-            TokenKind::LeftBracket => self.parse_array_pattern()?,
+            TokenKind::LeftBracket => self.parse_list_pattern()?,
 
             // ========================================================
             // TUPLE / GROUPEMENT
@@ -281,7 +281,7 @@ impl Parser {
         Ok(Pattern::Tuple(elements))
     }
 
-    fn parse_array_pattern(&mut self) -> Result<Pattern, ParserError> {
+    fn parse_list_pattern(&mut self) -> Result<Pattern, ParserError> {
         self.advance(); // '['
 
         let mut patterns = Vec::new();
@@ -343,9 +343,9 @@ impl Parser {
         )?;
 
         if has_rest {
-            Ok(Pattern::ArrayRest(patterns))
+            Ok(Pattern::ListRest(patterns))
         } else {
-            Ok(Pattern::Array(patterns))
+            Ok(Pattern::List(patterns))
         }
     }
 }

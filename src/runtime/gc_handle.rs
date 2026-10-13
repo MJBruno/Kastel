@@ -4,9 +4,9 @@
 //
 // `Gc<T>` est la SEULE façon de faire pointer une `Value` vers quelque
 // chose alloué sur le tas et suivi par le collecteur de cycles. Avant
-// cette refonte, chaque type (Array, Closure, Module, ...) avait sa
+// cette refonte, chaque type (List, Closure, Module, ...) avait sa
 // propre variante `Value::X(Rc<RefCell<X>>)` et son propre registre dans
-// gc.rs (arrays, closures, upvalues, objects...). Désormais : un seul
+// gc.rs (lists, closures, upvalues, objects...). Désormais : un seul
 // type de poignée, un seul registre (`Vec<Weak<RefCell<Object>>>`), une
 // seule fonction de marquage qui distribue en interne selon la variante
 // d'`Object`. Le GC sait exactement ce qu'il possède : tout ce qui est

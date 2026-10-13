@@ -102,7 +102,7 @@ fn expect_index(value: &Value) -> Result<usize, RuntimeError> {
             Ok(*index as usize)
         }
 
-        _ => Err(RuntimeError::ArrayIndexNotInteger),
+        _ => Err(RuntimeError::ListIndexNotInteger),
     }
 }
 
@@ -119,7 +119,7 @@ fn expect_slice_index(value: &Value, length: usize) -> Result<isize, RuntimeErro
             *value as isize
         }
 
-        _ => return Err(RuntimeError::ArrayIndexNotInteger),
+        _ => return Err(RuntimeError::ListIndexNotInteger),
     };
 
     let len = length as isize;
@@ -131,7 +131,7 @@ fn expect_slice_index(value: &Value, length: usize) -> Result<isize, RuntimeErro
     }
 }
 
-fn with_array<R>(
+fn with_list<R>(
     value: &Value,
     callback: impl FnOnce(&Vec<Value>) -> Result<R, RuntimeError>,
 ) -> Result<R, RuntimeError> {
@@ -140,7 +140,7 @@ fn with_array<R>(
             let object = handle.borrow();
 
             match &*object {
-                Object::List(array) => callback(array),
+                Object::List(list) => callback(list),
                 _ => Err(RuntimeError::TypeError),
             }
         }
@@ -149,7 +149,7 @@ fn with_array<R>(
     }
 }
 
-fn with_array_mut<R>(
+fn with_list_mut<R>(
     value: &Value,
     callback: impl FnOnce(&mut Vec<Value>) -> Result<R, RuntimeError>,
 ) -> Result<R, RuntimeError> {
@@ -158,7 +158,7 @@ fn with_array_mut<R>(
             let mut object = handle.borrow_mut();
 
             match &mut *object {
-                Object::List(array) => callback(array),
+                Object::List(list) => callback(list),
                 _ => Err(RuntimeError::TypeError),
             }
         }
@@ -170,8 +170,8 @@ fn with_array_mut<R>(
 /// Réserve la capacité avant toute croissance d'une liste. Cela transforme
 /// les erreurs de capacité/allocation récupérables en erreur du runtime au
 /// lieu de laisser `push`/`insert` tenter une allocation implicite.
-fn reserve_list_growth(array: &mut Vec<Value>, additional: usize) -> Result<(), RuntimeError> {
-    array
+fn reserve_list_growth(list: &mut Vec<Value>, additional: usize) -> Result<(), RuntimeError> {
+    list
         .try_reserve(additional)
         .map_err(|_| RuntimeError::FormatError("mémoire insuffisante pour List".to_string()))
 }
@@ -186,7 +186,7 @@ fn try_copy_values(values: &[Value]) -> Result<Vec<Value>, RuntimeError> {
     Ok(copy)
 }
 #[allow(dead_code)]
-pub fn native_dict_compat_array_placeholder(_args: &[Value]) -> Result<Value, RuntimeError> {
+pub fn native_dict_compat_list_placeholder(_args: &[Value]) -> Result<Value, RuntimeError> {
     Err(RuntimeError::NativeError)
 }
 
@@ -201,8 +201,8 @@ pub fn native_size(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    Ok(Value::Integer(with_array(&args[0], |array| {
-        Ok(array.len() as i64)
+    Ok(Value::Integer(with_list(&args[0], |list| {
+        Ok(list.len() as i64)
     })?))
 }
 
@@ -214,8 +214,8 @@ pub fn native_is_empty(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    Ok(Value::Boolean(with_array(&args[0], |array| {
-        Ok(array.is_empty())
+    Ok(Value::Boolean(with_list(&args[0], |list| {
+        Ok(list.is_empty())
     })?))
 }
 
@@ -229,9 +229,9 @@ pub fn native_add(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array_mut(&args[0], |array| {
-        reserve_list_growth(array, 1)?;
-        array.push(args[1].clone());
+    with_list_mut(&args[0], |list| {
+        reserve_list_growth(list, 1)?;
+        list.push(args[1].clone());
         Ok(())
     })?;
 
@@ -246,7 +246,7 @@ pub fn native_pop(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array_mut(&args[0], |array| Ok(array.pop().unwrap_or(Value::None)))
+    with_list_mut(&args[0], |list| Ok(list.pop().unwrap_or(Value::None)))
 }
 
 pub fn native_insert(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -259,18 +259,18 @@ pub fn native_insert(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let index = expect_index(&args[1])?;
 
-    let length = with_array_mut(&args[0], |array| {
-        if index > array.len() {
-            return Err(RuntimeError::ArrayIndexOutOfBounds {
+    let length = with_list_mut(&args[0], |list| {
+        if index > list.len() {
+            return Err(RuntimeError::ListIndexOutOfBounds {
                 index,
-                length: array.len(),
+                length: list.len(),
             });
         }
 
-        reserve_list_growth(array, 1)?;
-        array.insert(index, args[2].clone());
+        reserve_list_growth(list, 1)?;
+        list.insert(index, args[2].clone());
 
-        Ok(array.len())
+        Ok(list.len())
     })?;
 
     Ok(Value::Integer(length as i64))
@@ -287,15 +287,15 @@ pub fn native_remove(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    let position = with_array(&args[0], |array| {
-        Ok(array
+    let position = with_list(&args[0], |list| {
+        Ok(list
             .iter()
             .position(|element| Value::equals(element.clone(), args[1].clone())))
     })?;
 
     match position {
-        Some(index) => with_array_mut(&args[0], |array| {
-            array.remove(index);
+        Some(index) => with_list_mut(&args[0], |list| {
+            list.remove(index);
             Ok(Value::Boolean(true))
         }),
 
@@ -315,15 +315,15 @@ pub fn native_remove_at(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let index = expect_index(&args[1])?;
 
-    with_array_mut(&args[0], |array| {
-        if index >= array.len() {
-            return Err(RuntimeError::ArrayIndexOutOfBounds {
+    with_list_mut(&args[0], |list| {
+        if index >= list.len() {
+            return Err(RuntimeError::ListIndexOutOfBounds {
                 index,
-                length: array.len(),
+                length: list.len(),
             });
         }
 
-        Ok(array.remove(index))
+        Ok(list.remove(index))
     })
 }
 
@@ -337,13 +337,13 @@ pub fn native_get(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let index = expect_index(&args[1])?;
 
-    with_array(&args[0], |array| {
-        array
+    with_list(&args[0], |list| {
+        list
             .get(index)
             .cloned()
-            .ok_or(RuntimeError::ArrayIndexOutOfBounds {
+            .ok_or(RuntimeError::ListIndexOutOfBounds {
                 index,
-                length: array.len(),
+                length: list.len(),
             })
     })
 }
@@ -358,15 +358,15 @@ pub fn native_set(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let index = expect_index(&args[1])?;
 
-    with_array_mut(&args[0], |array| {
-        if index >= array.len() {
-            return Err(RuntimeError::ArrayIndexOutOfBounds {
+    with_list_mut(&args[0], |list| {
+        if index >= list.len() {
+            return Err(RuntimeError::ListIndexOutOfBounds {
                 index,
-                length: array.len(),
+                length: list.len(),
             });
         }
 
-        array[index] = args[2].clone();
+        list[index] = args[2].clone();
 
         Ok(Value::None)
     })
@@ -380,8 +380,8 @@ pub fn native_contains(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
-        Ok(Value::Boolean(array.iter().any(|value| {
+    with_list(&args[0], |list| {
+        Ok(Value::Boolean(list.iter().any(|value| {
             Value::equals(value.clone(), args[1].clone())
         })))
     })
@@ -395,8 +395,8 @@ pub fn native_index_of(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
-        let index = array
+    with_list(&args[0], |list| {
+        let index = list
             .iter()
             .position(|value| Value::equals(value.clone(), args[1].clone()))
             .map(|index| index as i64)
@@ -414,19 +414,19 @@ pub fn native_slice(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
-        let start = expect_slice_index(&args[1], array.len())?;
+    with_list(&args[0], |list| {
+        let start = expect_slice_index(&args[1], list.len())?;
 
-        let end = expect_slice_index(&args[2], array.len())?;
+        let end = expect_slice_index(&args[2], list.len())?;
 
         let start = start as usize;
         let end = end as usize;
 
         if start >= end {
-            return Ok(Value::new_array(Vec::new()));
+            return Ok(Value::new_list(Vec::new()));
         }
 
-        Ok(Value::new_array(try_copy_values(&array[start..end])?))
+        Ok(Value::new_list(try_copy_values(&list[start..end])?))
     })
 }
 
@@ -438,8 +438,8 @@ pub fn native_reverse(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array_mut(&args[0], |array| {
-        array.reverse();
+    with_list_mut(&args[0], |list| {
+        list.reverse();
         Ok(args[0].clone())
     })
 }
@@ -454,10 +454,10 @@ pub fn native_join(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let separator = args[1].as_string_value().ok_or(RuntimeError::TypeError)?;
 
-    with_array(&args[0], |array| {
+    with_list(&args[0], |list| {
         let mut output = String::new();
 
-        for (index, value) in array.iter().enumerate() {
+        for (index, value) in list.iter().enumerate() {
             if index != 0 {
                 append_join_fragment(&mut output, &separator, MAX_JOIN_BYTES)?;
             }
@@ -477,8 +477,8 @@ pub fn native_clear(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array_mut(&args[0], |array| {
-        array.clear();
+    with_list_mut(&args[0], |list| {
+        list.clear();
         Ok(Value::None)
     })
 }
@@ -491,8 +491,8 @@ pub fn native_first(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
-        Ok(array.first().cloned().unwrap_or(Value::None))
+    with_list(&args[0], |list| {
+        Ok(list.first().cloned().unwrap_or(Value::None))
     })
 }
 
@@ -504,8 +504,8 @@ pub fn native_last(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
-        Ok(array.last().cloned().unwrap_or(Value::None))
+    with_list(&args[0], |list| {
+        Ok(list.last().cloned().unwrap_or(Value::None))
     })
 }
 
@@ -517,12 +517,12 @@ pub fn native_sort(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    let Value::Object(array_handle) = &args[0] else {
+    let Value::Object(list_handle) = &args[0] else {
         return Err(RuntimeError::TypeError);
     };
 
-    with_array_mut(&args[0], |array| {
-        sort_values(array, array_handle)?;
+    with_list_mut(&args[0], |list| {
+        sort_values(list, list_handle)?;
         Ok(args[0].clone())
     })
 }
@@ -536,7 +536,7 @@ enum SortKind {
     Boolean,
 }
 
-fn sort_kind(value: &Value, array_handle: &Gc<Object>) -> Option<SortKind> {
+fn sort_kind(value: &Value, list_handle: &Gc<Object>) -> Option<SortKind> {
     match value {
         Value::Integer(_) | Value::Float(_) => Some(SortKind::Number),
 
@@ -546,7 +546,7 @@ fn sort_kind(value: &Value, array_handle: &Gc<Object>) -> Option<SortKind> {
             // Le tableau est déjà emprunté en écriture par l'appelant : un
             // tableau qui se contient lui-même ne doit pas être ré-emprunté
             // (panique `already mutably borrowed`).
-            if Gc::<Object>::ptr_eq(handle, array_handle) {
+            if Gc::<Object>::ptr_eq(handle, list_handle) {
                 return None;
             }
 
@@ -567,25 +567,25 @@ fn sort_kind(value: &Value, array_handle: &Gc<Object>) -> Option<SortKind> {
 ///   - une liste hétérogène ou non triable lève `TypeError` ;
 ///   - les nombres suivent un ordre total (comparaison Integer/Float exacte,
 ///     NaN placé en dernier).
-fn sort_values(array: &mut [Value], array_handle: &Gc<Object>) -> Result<(), RuntimeError> {
-    if array.len() < 2 {
+fn sort_values(list: &mut [Value], list_handle: &Gc<Object>) -> Result<(), RuntimeError> {
+    if list.len() < 2 {
         return Ok(());
     }
 
-    let Some(kind) = sort_kind(&array[0], array_handle) else {
+    let Some(kind) = sort_kind(&list[0], list_handle) else {
         return Err(RuntimeError::TypeError);
     };
 
-    for value in array.iter() {
-        if sort_kind(value, array_handle) != Some(kind) {
+    for value in list.iter() {
+        if sort_kind(value, list_handle) != Some(kind) {
             return Err(RuntimeError::TypeError);
         }
     }
 
     match kind {
-        SortKind::Number => array.sort_by(compare_numbers),
-        SortKind::Boolean => array.sort_by(compare_booleans),
-        SortKind::Text => array.sort_by(compare_texts),
+        SortKind::Number => list.sort_by(compare_numbers),
+        SortKind::Boolean => list.sort_by(compare_booleans),
+        SortKind::Text => list.sort_by(compare_texts),
     }
 
     Ok(())
@@ -644,15 +644,15 @@ fn native_to_bytes(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
+    with_list(&args[0], |list| {
         let mut bytes = Vec::new();
         bytes
-            .try_reserve_exact(array.len())
+            .try_reserve_exact(list.len())
             .map_err(|_| RuntimeError::AllocationFailed {
                 operation: "List.to_bytes",
             })?;
 
-        for (index, value) in array.iter().enumerate() {
+        for (index, value) in list.iter().enumerate() {
             match value {
                 Value::Integer(byte) if (0..=255).contains(byte) => bytes.push(*byte as u8),
                 _ => {
@@ -675,8 +675,8 @@ pub fn native_copy(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_array(&args[0], |array| {
-        Ok(Value::new_array(try_copy_values(array)?))
+    with_list(&args[0], |list| {
+        Ok(Value::new_list(try_copy_values(list)?))
     })
 }
 
@@ -741,7 +741,7 @@ mod bytes_conversion_tests {
 
     #[test]
     fn list_to_bytes_accepts_unsigned_octets_and_preserves_invalid_utf8_for_validation() {
-        let list = Value::new_array(vec![Value::Integer(0xC3), Value::Integer(0xA9)]);
+        let list = Value::new_list(vec![Value::Integer(0xC3), Value::Integer(0xA9)]);
         let encoded = native_to_bytes(&[list]).unwrap();
         assert!(matches!(
             &encoded,
@@ -766,7 +766,7 @@ mod bytes_conversion_tests {
             Value::Boolean(true),
             Value::new_string("1".into()),
         ] {
-            let list = Value::new_array(vec![value]);
+            let list = Value::new_list(vec![value]);
             assert!(matches!(
                 native_to_bytes(&[list]),
                 Err(RuntimeError::FormatError(message)) if message.contains("0 et 255")
@@ -782,11 +782,11 @@ mod sort_tests {
     use crate::runtime::value::Value;
 
     fn ints(values: &[i64]) -> Value {
-        Value::new_array(values.iter().map(|v| Value::Integer(*v)).collect())
+        Value::new_list(values.iter().map(|v| Value::Integer(*v)).collect())
     }
 
-    fn contents(array: &Value) -> Vec<Value> {
-        match array {
+    fn contents(list: &Value) -> Vec<Value> {
+        match list {
             Value::Object(handle) => match &*handle.borrow() {
                 Object::List(items) => items.clone(),
                 _ => panic!("tableau attendu"),
@@ -797,9 +797,9 @@ mod sort_tests {
 
     #[test]
     fn sorts_integers() {
-        let array = ints(&[3, 1, 2]);
-        native_sort(std::slice::from_ref(&array)).unwrap();
-        let sorted: Vec<i64> = contents(&array)
+        let list = ints(&[3, 1, 2]);
+        native_sort(std::slice::from_ref(&list)).unwrap();
+        let sorted: Vec<i64> = contents(&list)
             .into_iter()
             .map(|v| match v {
                 Value::Integer(i) => i,
@@ -811,28 +811,28 @@ mod sort_tests {
 
     #[test]
     fn mixed_types_are_a_type_error_not_a_silent_noop() {
-        let array = Value::new_array(vec![Value::Integer(1), Value::new_string("a".to_string())]);
-        assert!(native_sort(&[array]).is_err());
+        let list = Value::new_list(vec![Value::Integer(1), Value::new_string("a".to_string())]);
+        assert!(native_sort(&[list]).is_err());
     }
 
     #[test]
     fn non_sortable_objects_are_a_type_error() {
-        let a = Value::new_array(vec![]);
-        let b = Value::new_array(vec![]);
-        assert!(native_sort(&[Value::new_array(vec![a, b])]).is_err());
+        let a = Value::new_list(vec![]);
+        let b = Value::new_list(vec![]);
+        assert!(native_sort(&[Value::new_list(vec![a, b])]).is_err());
     }
 
     #[test]
     fn nan_does_not_panic_and_sorts_last() {
-        let array = Value::new_array(vec![
+        let list = Value::new_list(vec![
             Value::Float(f64::NAN),
             Value::Integer(2),
             Value::Float(1.5),
             Value::Float(f64::NAN),
             Value::Integer(1),
         ]);
-        native_sort(std::slice::from_ref(&array)).unwrap();
-        let items = contents(&array);
+        native_sort(std::slice::from_ref(&list)).unwrap();
+        let items = contents(&list);
         assert!(matches!(items[0], Value::Integer(1)));
         assert!(matches!(items[1], Value::Float(f) if f == 1.5));
         assert!(matches!(items[2], Value::Integer(2)));
@@ -841,14 +841,14 @@ mod sort_tests {
     }
 
     #[test]
-    fn array_containing_itself_is_rejected_without_panicking() {
-        let array = Value::new_array(vec![Value::Integer(1)]);
-        if let Value::Object(handle) = &array
+    fn list_containing_itself_is_rejected_without_panicking() {
+        let list = Value::new_list(vec![Value::Integer(1)]);
+        if let Value::Object(handle) = &list
             && let Object::List(items) = &mut *handle.borrow_mut()
         {
-            items.push(array.clone());
+            items.push(list.clone());
         }
-        assert!(native_sort(&[array]).is_err());
+        assert!(native_sort(&[list]).is_err());
     }
 }
 
@@ -876,7 +876,7 @@ mod join_bounds_tests {
 
     #[test]
     fn list_join_keeps_normal_separator_and_value_semantics() {
-        let values = Value::new_array(vec![
+        let values = Value::new_list(vec![
             Value::new_string("a".to_string()),
             Value::Integer(2),
             Value::Boolean(true),

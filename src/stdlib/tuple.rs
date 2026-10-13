@@ -17,7 +17,7 @@ fn expect_index(value: &Value) -> Result<usize, RuntimeError> {
             Ok(*index as usize)
         }
 
-        _ => Err(RuntimeError::ArrayIndexNotInteger),
+        _ => Err(RuntimeError::ListIndexNotInteger),
     }
 }
 
@@ -43,7 +43,7 @@ fn with_tuple<R>(
 //                     MÉTHODES (LECTURE SEULE)
 // ============================================================
 //
-// Un tuple est immuable : contrairement à array.rs, il n'existe
+// Un tuple est immuable : contrairement à list.rs, il n'existe
 // volontairement aucun native_push/pop/insert/remove/set/sort/clear.
 
 pub fn native_is_empty(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -86,7 +86,7 @@ pub fn native_get(args: &[Value]) -> Result<Value, RuntimeError> {
         tuple
             .get(index)
             .cloned()
-            .ok_or(RuntimeError::ArrayIndexOutOfBounds {
+            .ok_or(RuntimeError::ListIndexOutOfBounds {
                 index,
                 length: tuple.len(),
             })
@@ -153,7 +153,7 @@ pub fn native_last(args: &[Value]) -> Result<Value, RuntimeError> {
     })
 }
 
-/// Convertit le tuple en un array (mutable) — la façon idiomatique
+/// Convertit le tuple en un list (mutable) — la façon idiomatique
 /// d'obtenir une copie modifiable d'un tuple.
 pub fn native_to_list(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
@@ -163,7 +163,7 @@ pub fn native_to_list(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    with_tuple(&args[0], |tuple| Ok(Value::new_array(tuple.clone())))
+    with_tuple(&args[0], |tuple| Ok(Value::new_list(tuple.clone())))
 }
 
 // ============================================================
@@ -188,7 +188,7 @@ pub fn dispatch_method(name: &str, args: &[Value]) -> Result<Option<Value>, Runt
         "last" => Some(native_last(args)?),
         "to_list" => Some(native_to_list(args)?),
 
-        // Nom supprimé : `Array` s'appelle désormais `List`.
+        // Nom supprimé : `List` s'appelle désormais `List`.
         "to_array" => return Err(super::renamed_method_error("to_array", "to_list()")),
 
         _ => return Ok(None),

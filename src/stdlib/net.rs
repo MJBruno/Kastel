@@ -136,7 +136,7 @@ fn resolved_addresses_value(
         values.push(Value::new_network(NetworkState::socket_addr(address)));
     }
 
-    Ok(Value::new_array(values))
+    Ok(Value::new_list(values))
 }
 
 fn expect_bytes(value: &Value) -> Result<Vec<u8>, RuntimeError> {
@@ -178,11 +178,11 @@ fn bytes_value(bytes: &[u8]) -> Result<Value, RuntimeError> {
         RuntimeError::ModuleError(format!("net: cannot allocate byte list: {error}"))
     })?;
     values.extend(bytes.iter().map(|byte| Value::Integer(*byte as i64)));
-    Ok(Value::new_array(values))
+    Ok(Value::new_list(values))
 }
 
 fn ints_value(values: impl IntoIterator<Item = u32>) -> Value {
-    Value::new_array(
+    Value::new_list(
         values
             .into_iter()
             .map(|value| Value::Integer(i64::from(value)))
@@ -781,7 +781,7 @@ fn tcp_stream_method(
             };
             let stream = socket.as_mut().ok_or_else(closed_error)?;
             if size == 0 {
-                return Ok(Value::new_some(Value::new_array(Vec::new())));
+                return Ok(Value::new_some(Value::new_list(Vec::new())));
             }
 
             let mut buffer = allocate_receive_buffer(size)?;
@@ -792,7 +792,7 @@ fn tcp_stream_method(
             };
 
             match result {
-                Ok(0) => Ok(Value::new_some(Value::new_array(Vec::new()))),
+                Ok(0) => Ok(Value::new_some(Value::new_list(Vec::new()))),
                 Ok(read) => Ok(Value::new_some(bytes_value(&buffer[..read])?)),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Value::None),
                 Err(error) => Err(network_error(network_method_operation(name), error)),
@@ -1086,7 +1086,7 @@ fn tcp_listener_method(
                 )));
             }
             if max == 0 {
-                return Ok(Value::new_array(Vec::new()));
+                return Ok(Value::new_list(Vec::new()));
             }
 
             let mut state = network.borrow_mut();
@@ -1118,7 +1118,7 @@ fn tcp_listener_method(
                 }
             }
 
-            Ok(Value::new_array(connections))
+            Ok(Value::new_list(connections))
         }
 
         "try_clone" => {
@@ -1400,7 +1400,7 @@ fn udp_socket_method(
                     socket.peek(&mut buffer)
                 };
                 match result {
-                    Ok(0) => Ok(Value::new_some(Value::new_array(Vec::new()))),
+                    Ok(0) => Ok(Value::new_some(Value::new_list(Vec::new()))),
                     Ok(received) => Ok(Value::new_some(bytes_value(&buffer[..received])?)),
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Value::None),
                     Err(error) => Err(network_error(network_method_operation(name), error)),
@@ -2207,7 +2207,7 @@ mod tests {
     }
 
     fn bytes(values: &[u8]) -> Value {
-        bytes_value(values).expect("small byte arrays should allocate")
+        bytes_value(values).expect("small byte lists should allocate")
     }
 
     #[test]
@@ -2245,7 +2245,7 @@ mod tests {
             Err(RuntimeError::ModuleError(_))
         ));
 
-        let valid_bytes = Value::new_array(vec![int(0), int(127), int(255)]);
+        let valid_bytes = Value::new_list(vec![int(0), int(127), int(255)]);
         assert_eq!(
             expect_bytes(&valid_bytes).expect("valid bytes"),
             vec![0, 127, 255]

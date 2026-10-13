@@ -49,7 +49,7 @@ impl VirtualMachine {
                 Ok(index as usize)
             }
 
-            _ => Err(RuntimeError::ArrayIndexNotInteger),
+            _ => Err(RuntimeError::ListIndexNotInteger),
         }
     }
 }

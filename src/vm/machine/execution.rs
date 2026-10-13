@@ -231,8 +231,8 @@ impl VirtualMachine {
             | RuntimeError::StackOverflow { .. }
             | RuntimeError::IntegerOverflow { .. }
             | RuntimeError::CyclicStructure
-            | RuntimeError::ArrayIndexNotInteger
-            | RuntimeError::ArrayIndexOutOfBounds { .. }
+            | RuntimeError::ListIndexNotInteger
+            | RuntimeError::ListIndexOutOfBounds { .. }
             | RuntimeError::NotIndexable
             | RuntimeError::NotObject
             | RuntimeError::ModuleError(_)

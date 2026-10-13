@@ -65,7 +65,7 @@ pub enum CompileError {
 
     TooManyConstants,
     TooManyArguments,
-    TooManyArrayElements,
+    TooManyListElements,
     TooManyLocals,
     BreakOutsideLoop,
     ContinueOutsideLoop,
@@ -335,7 +335,7 @@ impl std::fmt::Display for CompileError {
             CompileError::TooManyArguments => {
                 write!(f, "Trop d'arguments ou de paramètres")
             }
-            CompileError::TooManyArrayElements => {
+            CompileError::TooManyListElements => {
                 write!(f, "Trop d'éléments dans le tableau")
             }
             CompileError::TooManyLocals => {

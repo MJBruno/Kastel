@@ -306,7 +306,7 @@ fn expect_body(value: &Value) -> Result<Vec<u8>, RuntimeError> {
 }
 
 fn body_value(bytes: Vec<u8>) -> Value {
-    Value::new_array(
+    Value::new_list(
         bytes
             .into_iter()
             .map(|byte| Value::Integer(i64::from(byte)))
@@ -1090,7 +1090,7 @@ mod tests {
             Err(RuntimeError::ModuleError(_))
         ));
 
-        let bad_bytes = Value::new_array(vec![int(256)]);
+        let bad_bytes = Value::new_list(vec![int(256)]);
         assert!(matches!(
             native_http_request(&[string("GET"), url, headers(&[]), bad_bytes]),
             Err(RuntimeError::TypeError)
@@ -1208,7 +1208,7 @@ mod tests {
                         int(b'k' as i64),
                     ],
                 ),
-                other => panic!("expected HTTP body array, got {other:?}"),
+                other => panic!("expected HTTP body list, got {other:?}"),
             },
             other => panic!("expected HTTP body object, got {other:?}"),
         };

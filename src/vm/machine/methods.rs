@@ -22,7 +22,7 @@ impl VirtualMachine {
             _ => return Err(RuntimeError::TypeError),
         };
 
-        let count = collection.array_len()?;
+        let count = collection.list_len()?;
         if count == 0 {
             return Err(RuntimeError::InvalidFunction);
         }
@@ -36,7 +36,7 @@ impl VirtualMachine {
         let mut send_values: Vec<Option<Value>> = Vec::with_capacity(count);
 
         for index in 0..count {
-            let case = collection.array_get(index)?;
+            let case = collection.list_get(index)?;
 
             let Value::Object(handle) = &case else {
                 return Err(RuntimeError::TypeError);
@@ -2583,7 +2583,7 @@ impl VirtualMachine {
                         if let Some(result) = list::dispatch_method(&method_name, &args)? {
                             result
                         } else {
-                            self.invoke_array_functional(&method_name, &args)?
+                            self.invoke_list_functional(&method_name, &args)?
                         }
                     }
 
@@ -2850,7 +2850,7 @@ impl VirtualMachine {
     }
 
     // ============================================================
-    //                  ARRAY FUNCTIONAL METHODS
+    //                  LIST FUNCTIONAL METHODS
     // ============================================================
 
     /// `map`, `filter`, `reduce`, `any`, `all` : rappellent du code Kastel.
@@ -2859,15 +2859,15 @@ impl VirtualMachine {
     /// ne sont plus tenus que par des variables Rust. On les enracine donc
     /// pendant tout l'appel, sinon un GC déclenché dans le rappel les
     /// viderait (`break_cycle`).
-    fn invoke_array_functional(
+    fn invoke_list_functional(
         &mut self,
         method: &str,
         args: &[Value],
     ) -> Result<Value, RuntimeError> {
-        self.with_temp_roots(args, |vm| vm.invoke_array_functional_inner(method, args))
+        self.with_temp_roots(args, |vm| vm.invoke_list_functional_inner(method, args))
     }
 
-    fn invoke_array_functional_inner(
+    fn invoke_list_functional_inner(
         &mut self,
         method: &str,
         args: &[Value],
@@ -2881,7 +2881,7 @@ impl VirtualMachine {
                     });
                 }
 
-                let elements = Self::array_snapshot(&args[0])?;
+                let elements = Self::list_snapshot(&args[0])?;
 
                 // Le rappel peut modifier le tableau d'origine : on garde
                 // les éléments du cliché vivants.
@@ -2899,7 +2899,7 @@ impl VirtualMachine {
                     result.push(value);
                 }
 
-                Ok(Value::new_array(result))
+                Ok(Value::new_list(result))
             }
 
             "filter" => {
@@ -2910,7 +2910,7 @@ impl VirtualMachine {
                     });
                 }
 
-                let elements = Self::array_snapshot(&args[0])?;
+                let elements = Self::list_snapshot(&args[0])?;
 
                 // Le rappel peut modifier le tableau d'origine : on garde
                 // les éléments du cliché vivants.
@@ -2928,7 +2928,7 @@ impl VirtualMachine {
                     }
                 }
 
-                Ok(Value::new_array(result))
+                Ok(Value::new_list(result))
             }
 
             "reduce" => {
@@ -2939,7 +2939,7 @@ impl VirtualMachine {
                     });
                 }
 
-                let elements = Self::array_snapshot(&args[0])?;
+                let elements = Self::list_snapshot(&args[0])?;
 
                 // Le rappel peut modifier le tableau d'origine : on garde
                 // les éléments du cliché vivants.
@@ -2962,7 +2962,7 @@ impl VirtualMachine {
                     });
                 }
 
-                let elements = Self::array_snapshot(&args[0])?;
+                let elements = Self::list_snapshot(&args[0])?;
 
                 // Le rappel peut modifier le tableau d'origine : on garde
                 // les éléments du cliché vivants.
@@ -2988,7 +2988,7 @@ impl VirtualMachine {
                     });
                 }
 
-                let elements = Self::array_snapshot(&args[0])?;
+                let elements = Self::list_snapshot(&args[0])?;
 
                 // Le rappel peut modifier le tableau d'origine : on garde
                 // les éléments du cliché vivants.
@@ -3013,13 +3013,13 @@ impl VirtualMachine {
         }
     }
 
-    fn array_snapshot(value: &Value) -> Result<Vec<Value>, RuntimeError> {
+    fn list_snapshot(value: &Value) -> Result<Vec<Value>, RuntimeError> {
         match value {
             Value::Object(handle) => {
                 let object = handle.borrow();
 
                 match &*object {
-                    Object::List(array) => Ok(array.clone()),
+                    Object::List(list) => Ok(list.clone()),
                     _ => Err(RuntimeError::TypeError),
                 }
             }

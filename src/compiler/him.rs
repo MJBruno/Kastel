@@ -84,8 +84,8 @@ pub(crate) enum Pattern {
         end: Box<Pattern>,
         inclusive: bool,
     },
-    Array(Vec<Pattern>),
-    ArrayRest(Vec<Pattern>),
+    List(Vec<Pattern>),
+    ListRest(Vec<Pattern>),
     Tuple(Vec<Pattern>),
     OptionSome(Box<Pattern>),
     ResultOk(Box<Pattern>),
@@ -304,7 +304,7 @@ pub(crate) enum Expression {
         column: usize,
     },
     SelfValue,
-    Array(Vec<Expression>),
+    List(Vec<Expression>),
     Tuple(Vec<Expression>),
     Dict(Vec<(String, Expression)>),
     Record(Vec<(String, Expression)>),
@@ -636,11 +636,11 @@ fn lower_pattern(pattern: &ast::Pattern) -> Pattern {
             end: Box::new(lower_pattern(end)),
             inclusive: *inclusive,
         },
-        ast::Pattern::Array(patterns) => {
-            Pattern::Array(patterns.iter().map(lower_pattern).collect())
+        ast::Pattern::List(patterns) => {
+            Pattern::List(patterns.iter().map(lower_pattern).collect())
         }
-        ast::Pattern::ArrayRest(patterns) => {
-            Pattern::ArrayRest(patterns.iter().map(lower_pattern).collect())
+        ast::Pattern::ListRest(patterns) => {
+            Pattern::ListRest(patterns.iter().map(lower_pattern).collect())
         }
         ast::Pattern::Tuple(patterns) => {
             Pattern::Tuple(patterns.iter().map(lower_pattern).collect())
@@ -816,8 +816,8 @@ fn lower_expression(expression: &ast::Expression) -> Expression {
             column: *column,
         },
         ast::Expression::SelfValue => Expression::SelfValue,
-        ast::Expression::Array(elements) => {
-            Expression::Array(elements.iter().map(lower_expression).collect())
+        ast::Expression::List(elements) => {
+            Expression::List(elements.iter().map(lower_expression).collect())
         }
         ast::Expression::Tuple(elements) => {
             Expression::Tuple(elements.iter().map(lower_expression).collect())

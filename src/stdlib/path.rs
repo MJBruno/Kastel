@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn path_join_accepts_list_and_tuple_segments() {
-        let list = Value::new_array(strings(&["tmp", "kastel", "demo.ks"]));
+        let list = Value::new_list(strings(&["tmp", "kastel", "demo.ks"]));
         let tuple = Value::new_tuple(strings(&["tmp", "kastel", "demo.ks"]));
 
         let expected = PathBuf::from("tmp").join("kastel").join("demo.ks");

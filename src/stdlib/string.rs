@@ -1026,7 +1026,7 @@ pub fn native_split(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let value = expect_string(&args[0])?;
     let separator = expect_string(&args[1])?;
-    Ok(Value::new_array(split_bounded(
+    Ok(Value::new_list(split_bounded(
         &value, &separator, 100_000,
     )?))
 }
@@ -1662,7 +1662,7 @@ mod tests {
 
     #[test]
     fn formats_containers_with_display_alignment() {
-        let array = Value::new_array(vec![Value::Integer(1), Value::Integer(2)]);
+        let list = Value::new_list(vec![Value::Integer(1), Value::Integer(2)]);
         let tuple = Value::new_tuple(vec![Value::Integer(1), Value::Integer(2)]);
         let dict = Value::new_dict(vec![
             (
@@ -1672,7 +1672,7 @@ mod tests {
             (Value::new_string("age".to_string()), Value::Integer(20)),
         ]);
 
-        assert_eq!(fmt("{}", vec![array.clone()]), "[1, 2]");
+        assert_eq!(fmt("{}", vec![list.clone()]), "[1, 2]");
         assert_eq!(fmt("{}", vec![tuple.clone()]), "(1, 2)");
         assert_eq!(
             fmt("{}", vec![dict.clone()]),

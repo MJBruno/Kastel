@@ -17,7 +17,7 @@ pub enum Type {
     Str,
     Bool,
     None,
-    Array(Box<Type>),
+    List(Box<Type>),
     Dict(Box<Type>, Box<Type>),
     Tuple(Vec<Type>),
     /// Type objet : `{ name: str, age: int }` (champs nommés, forme fixe).
@@ -33,7 +33,7 @@ pub enum Type {
     /// `Set<T>` : ensemble d'éléments uniques de type `T`.
     Set(Box<Type>),
     /// `list`, `dict`, `tuple`, `set` non paramétrés.
-    ArrayDynamic,
+    ListDynamic,
     DictDynamic,
     TupleDynamic,
     SetDynamic,
@@ -190,7 +190,7 @@ impl Type {
             "str" | "string" => Type::Str,
             "bool" | "boolean" => Type::Bool,
             "none" | "nil" | "null" => Type::None,
-            "list" => Type::ArrayDynamic,
+            "list" => Type::ListDynamic,
             "dict" => Type::DictDynamic,
             "tuple" => Type::TupleDynamic,
             "set" => Type::SetDynamic,
@@ -210,7 +210,7 @@ impl Type {
         let normalized = name.to_ascii_lowercase();
 
         match normalized.as_str() {
-            "list" if arguments.len() == 1 => Type::Array(Box::new(
+            "list" if arguments.len() == 1 => Type::List(Box::new(
                 arguments.into_iter().next().expect("un argument de type"),
             )),
 
@@ -325,7 +325,7 @@ impl Type {
                 Self::is_named_subtype(actual, expected, parents)
             }
 
-            (Type::Array(actual), Type::Array(expected)) => {
+            (Type::List(actual), Type::List(expected)) => {
                 actual.is_assignable_to(expected, parents)
             }
 
@@ -349,8 +349,8 @@ impl Type {
             (Type::SetDynamic, Type::Set(_)) => true,
             (Type::Set(_), Type::SetDynamic) => true,
 
-            (Type::ArrayDynamic, Type::Array(_)) => true,
-            (Type::Array(_), Type::ArrayDynamic) => true,
+            (Type::ListDynamic, Type::List(_)) => true,
+            (Type::List(_), Type::ListDynamic) => true,
             (Type::DictDynamic, Type::Dict(_, _)) => true,
             (Type::Dict(_, _), Type::DictDynamic) => true,
             (Type::TupleDynamic, Type::Tuple(_)) => true,
@@ -467,8 +467,8 @@ impl Type {
 
     pub fn element_type(&self) -> Type {
         match self {
-            Type::Array(element) => (**element).clone(),
-            Type::ArrayDynamic => Type::Dynamic,
+            Type::List(element) => (**element).clone(),
+            Type::ListDynamic => Type::Dynamic,
             Type::Tuple(elements) => elements
                 .iter()
                 .cloned()
@@ -490,8 +490,8 @@ impl Type {
     /// et non ses valeurs, et `Range` produit des entiers.
     pub(crate) fn iterator_element_type(&self) -> Type {
         match self {
-            Type::Array(element) => (**element).clone(),
-            Type::ArrayDynamic => Type::Dynamic,
+            Type::List(element) => (**element).clone(),
+            Type::ListDynamic => Type::Dynamic,
             Type::Tuple(elements) => elements
                 .iter()
                 .cloned()
@@ -518,8 +518,8 @@ impl Type {
             // donc PAS sur les dicts (l'appel `d.length()` échoue à
             // l'exécution avec le même indice).
             (
-                Type::Array(_)
-                | Type::ArrayDynamic
+                Type::List(_)
+                | Type::ListDynamic
                 | Type::Tuple(_)
                 | Type::TupleDynamic
                 | Type::Set(_)
@@ -531,9 +531,9 @@ impl Type {
                 Some("size()")
             }
 
-            (Type::Array(_) | Type::ArrayDynamic, "push") => Some("add(value)"),
+            (Type::List(_) | Type::ListDynamic, "push") => Some("add(value)"),
 
-            // `Array` s'appelle désormais `List`.
+            // `List` s'appelle désormais `List`.
             (Type::Tuple(_) | Type::TupleDynamic | Type::Set(_) | Type::SetDynamic, "to_array") => {
                 Some("to_list()")
             }
@@ -548,8 +548,8 @@ impl Type {
     pub(crate) fn is_standard_collection(&self) -> bool {
         matches!(
             self,
-            Type::Array(_)
-                | Type::ArrayDynamic
+            Type::List(_)
+                | Type::ListDynamic
                 | Type::Dict(_, _)
                 | Type::DictDynamic
                 | Type::Tuple(_)
@@ -561,13 +561,13 @@ impl Type {
         )
     }
 
-    /// Signature des méthodes STANDARD d'Array, Dict, Tuple, String et Range
+    /// Signature des méthodes STANDARD d'List, Dict, Tuple, String et Range
     /// (`size`, `is_empty`, `contains`, `copy`, `clear`, `add`, `remove`,
     /// `get`, `set`, `keys`...), ou `None` pour toute autre méthode (qui
     /// reste alors dynamique).
     ///
     /// À n'utiliser que pour un APPEL : `d.size` sans parenthèses peut être
-    /// une clé de dict. Doit rester alignée sur `stdlib::{array,dict,tuple,
+    /// une clé de dict. Doit rester alignée sur `stdlib::{list,dict,tuple,
     /// string}::dispatch_method` et sur `VirtualMachine::range_method`.
     pub fn collection_member_type(&self, name: &str) -> Option<Type> {
         if !self.is_standard_collection() {
@@ -594,7 +594,7 @@ impl Type {
         }
 
         match self {
-            Type::Array(_) | Type::ArrayDynamic => {
+            Type::List(_) | Type::ListDynamic => {
                 let element = self.element_type();
 
                 match name {
@@ -623,11 +623,11 @@ impl Type {
                     "clear" => method(vec![], Type::None),
                     "get" | "remove" => method(vec![Type::Dynamic], value),
                     "set" => method(vec![Type::Dynamic, Type::Dynamic], Type::None),
-                    "keys" => method(vec![], Type::Array(Box::new(key))),
-                    "values" => method(vec![], Type::Array(Box::new(value))),
+                    "keys" => method(vec![], Type::List(Box::new(key))),
+                    "values" => method(vec![], Type::List(Box::new(value))),
                     "entries" => method(
                         vec![],
-                        Type::Array(Box::new(Type::Array(Box::new(Type::Dynamic)))),
+                        Type::List(Box::new(Type::List(Box::new(Type::Dynamic)))),
                     ),
                     _ => None,
                 }
@@ -642,7 +642,7 @@ impl Type {
                     "get" => method(vec![Type::Dynamic], element),
                     "first" | "last" => method(vec![], element),
                     "index_of" => method(vec![Type::Dynamic], Type::Int),
-                    "to_list" => method(vec![], Type::Array(Box::new(element))),
+                    "to_list" => method(vec![], Type::List(Box::new(element))),
                     _ => None,
                 }
             }
@@ -691,7 +691,7 @@ impl Type {
             "to_utf8" => Some(function(Type::Str)),
             "size" => Some(function(Type::Int)),
             "is_empty" => Some(function(Type::Bool)),
-            "to_list" => Some(function(Type::Array(Box::new(Type::Int)))),
+            "to_list" => Some(function(Type::List(Box::new(Type::Int)))),
             "get" | "byte_at" => Some(method(vec![Type::Int], Type::Int)),
             "to_string" => Some(function(Type::Str)),
             _ => None,
@@ -966,15 +966,15 @@ impl Type {
         let bytes = || {
             Type::union_of(vec![
                 Type::Str,
-                Type::Array(Box::new(Type::Int)),
+                Type::List(Box::new(Type::Int)),
                 Type::TupleDynamic,
             ])
         };
 
         match self {
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("File") => match name {
-                "read" => Some(function(vec![Type::Int], Type::Array(Box::new(Type::Int)))),
-                "read_to_end" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
+                "read" => Some(function(vec![Type::Int], Type::List(Box::new(Type::Int)))),
+                "read_to_end" => Some(function(vec![], Type::List(Box::new(Type::Int)))),
                 "read_to_string" => Some(function(vec![], Type::Str)),
                 "write" => Some(function(vec![bytes()], Type::Int)),
                 "write_all" => Some(function(vec![bytes()], Type::None)),
@@ -1007,11 +1007,11 @@ impl Type {
                 _ => None,
             },
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("BufReader") => match name {
-                "read" => Some(function(vec![Type::Int], Type::Array(Box::new(Type::Int)))),
+                "read" => Some(function(vec![Type::Int], Type::List(Box::new(Type::Int)))),
                 "read_line" => Some(function(vec![], option(Type::Str))),
                 "read_to_string" => Some(function(vec![], Type::Str)),
-                "read_to_end" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
-                "buffer" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
+                "read_to_end" => Some(function(vec![], Type::List(Box::new(Type::Int)))),
+                "buffer" => Some(function(vec![], Type::List(Box::new(Type::Int)))),
                 "seek" => Some(function(
                     vec![Type::Int, Type::Named("SeekFrom".into())],
                     Type::Int,
@@ -1057,7 +1057,7 @@ impl Type {
             arguments: vec![inner],
         };
         let byte_sequence =
-            || Type::union_of(vec![Type::Array(Box::new(Type::Int)), Type::TupleDynamic]);
+            || Type::union_of(vec![Type::List(Box::new(Type::Int)), Type::TupleDynamic]);
         let stream = || Type::Named("TcpStream".into());
         let listener = || Type::Named("TcpListener".into());
         let udp = || Type::Named("UdpSocket".into());
@@ -1070,7 +1070,7 @@ impl Type {
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("TcpStream") => match name {
                 "read" | "peek" => Some(function(
                     vec![Type::Int],
-                    option(Type::Array(Box::new(Type::Int))),
+                    option(Type::List(Box::new(Type::Int))),
                 )),
                 "write" => Some(function(vec![byte_sequence()], Type::Int)),
                 "shutdown" => Some(function(vec![Type::Str], Type::None)),
@@ -1092,7 +1092,7 @@ impl Type {
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("TcpListener") => match name {
                 "accept" => Some(function(vec![], option(stream()))),
                 "accept_available" => {
-                    Some(function(vec![Type::Int], Type::Array(Box::new(stream()))))
+                    Some(function(vec![Type::Int], Type::List(Box::new(stream()))))
                 }
                 "try_clone" => Some(function(vec![], listener())),
                 "set_ttl" => Some(function(vec![Type::Int], Type::None)),
@@ -1114,7 +1114,7 @@ impl Type {
                 "recv_from" => Some(function(
                     vec![Type::Int],
                     option(Type::Tuple(vec![
-                        Type::Array(Box::new(Type::Int)),
+                        Type::List(Box::new(Type::Int)),
                         Type::Str,
                         Type::Int,
                     ])),
@@ -1122,7 +1122,7 @@ impl Type {
                 "recv_from_addr" | "peek_from" => Some(function(
                     vec![Type::Int],
                     option(Type::Tuple(vec![
-                        Type::Array(Box::new(Type::Int)),
+                        Type::List(Box::new(Type::Int)),
                         socket_addr(),
                     ])),
                 )),
@@ -1131,7 +1131,7 @@ impl Type {
                 "send" => Some(function(vec![byte_sequence()], Type::Int)),
                 "recv" | "peek" => Some(function(
                     vec![Type::Int],
-                    option(Type::Array(Box::new(Type::Int))),
+                    option(Type::List(Box::new(Type::Int))),
                 )),
                 "peer_addr" | "local_addr" => Some(function(vec![], Type::Str)),
                 "peer_socket_addr" | "local_socket_addr" => Some(function(vec![], socket_addr())),
@@ -1169,7 +1169,7 @@ impl Type {
                 _ => None,
             },
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("Ipv4Addr") => match name {
-                "octets" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
+                "octets" => Some(function(vec![], Type::List(Box::new(Type::Int)))),
                 "to_bits" => Some(function(vec![], Type::Int)),
                 "is_broadcast" | "is_link_local" | "is_loopback" | "is_multicast"
                 | "is_private" | "is_documentation" | "is_unspecified" => {
@@ -1181,7 +1181,7 @@ impl Type {
                 _ => None,
             },
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("Ipv6Addr") => match name {
-                "segments" | "octets" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
+                "segments" | "octets" => Some(function(vec![], Type::List(Box::new(Type::Int)))),
                 "is_loopback"
                 | "is_multicast"
                 | "is_unique_local"
@@ -1459,18 +1459,18 @@ impl Type {
         };
 
         match name {
-            "keys" => method(vec![], Type::Array(Box::new(Type::Str))),
+            "keys" => method(vec![], Type::List(Box::new(Type::Str))),
 
             "values" => method(
                 vec![],
-                Type::Array(Box::new(Type::union_of(
+                Type::List(Box::new(Type::union_of(
                     fields.iter().map(|(_, field)| field.clone()).collect(),
                 ))),
             ),
 
             "entries" => method(
                 vec![],
-                Type::Array(Box::new(Type::Array(Box::new(Type::Dynamic)))),
+                Type::List(Box::new(Type::List(Box::new(Type::Dynamic)))),
             ),
 
             "copy" => method(vec![], self.clone()),
@@ -1512,7 +1512,7 @@ impl Type {
             "is_empty" => method(vec![], Type::Bool),
             "clear" => method(vec![], Type::None),
             "copy" => method(vec![], self.clone()),
-            "to_list" => method(vec![], Type::Array(Box::new(element))),
+            "to_list" => method(vec![], Type::List(Box::new(element))),
             "to_string" => method(vec![], Type::Str),
             "iter" => method(vec![], Type::Dynamic),
 
@@ -1543,7 +1543,7 @@ impl fmt::Display for Type {
             Type::Str => write!(f, "str"),
             Type::Bool => write!(f, "bool"),
             Type::None => write!(f, "None"),
-            Type::Array(element) => write!(f, "List<{element}>"),
+            Type::List(element) => write!(f, "List<{element}>"),
             Type::Record(fields) => {
                 write!(f, "{{ ")?;
                 for (index, (name, field)) in fields.iter().enumerate() {
@@ -1579,7 +1579,7 @@ impl fmt::Display for Type {
             }
             Type::Set(element) => write!(f, "Set<{element}>"),
             Type::SetDynamic => write!(f, "Set"),
-            Type::ArrayDynamic => write!(f, "List"),
+            Type::ListDynamic => write!(f, "List"),
             Type::DictDynamic => write!(f, "Dict"),
             Type::TupleDynamic => write!(f, "Tuple"),
             Type::Range => write!(f, "Range"),
@@ -1632,7 +1632,7 @@ mod tests {
         };
         assert_eq!(*to_bytes.return_type, Type::Named("Bytes".into()));
 
-        let list_of_int = Type::Array(Box::new(Type::Int));
+        let list_of_int = Type::List(Box::new(Type::Int));
         let list_to_bytes = list_of_int
             .collection_member_type("to_bytes")
             .expect("List<int>.to_bytes");
@@ -1661,7 +1661,7 @@ mod tests {
                 params: vec![Type::Int],
                 return_type: Box::new(Type::Generic {
                     name: "Option".into(),
-                    arguments: vec![Type::Array(Box::new(Type::Int))],
+                    arguments: vec![Type::List(Box::new(Type::Int))],
                 }),
             }))
         );
@@ -1689,7 +1689,7 @@ mod tests {
                 return_type: Box::new(Type::Generic {
                     name: "Option".into(),
                     arguments: vec![Type::Tuple(vec![
-                        Type::Array(Box::new(Type::Int)),
+                        Type::List(Box::new(Type::Int)),
                         Type::Named("SocketAddr".into()),
                     ])],
                 }),
@@ -1892,7 +1892,7 @@ mod tests {
                 is_async: false,
                 generic_constraints: Vec::new(),
                 params: vec![],
-                return_type: Box::new(Type::Array(Box::new(Type::Int))),
+                return_type: Box::new(Type::List(Box::new(Type::Int))),
             }))
         );
         let writer = Type::Named("BufWriter".into());
@@ -1904,7 +1904,7 @@ mod tests {
                 generic_constraints: Vec::new(),
                 params: vec![Type::union_of(vec![
                     Type::Str,
-                    Type::Array(Box::new(Type::Int)),
+                    Type::List(Box::new(Type::Int)),
                     Type::TupleDynamic,
                 ])],
                 return_type: Box::new(Type::None),

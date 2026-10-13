@@ -162,7 +162,7 @@ fn bytes_value(bytes: Vec<u8>) -> Result<Value, RuntimeError> {
             .into_iter()
             .map(|byte| Value::Integer(i64::from(byte))),
     );
-    Ok(Value::new_array(values))
+    Ok(Value::new_list(values))
 }
 
 pub fn native_file_read(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -208,7 +208,7 @@ pub fn native_file_read_lines(args: &[Value]) -> Result<Value, RuntimeError> {
             .map(|line| Value::new_string(line.to_string())),
     );
 
-    Ok(Value::new_array(lines))
+    Ok(Value::new_list(lines))
 }
 
 pub fn native_file_read_bytes(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -490,7 +490,7 @@ pub fn native_file_read_dir(args: &[Value]) -> Result<Value, RuntimeError> {
 
     entries.sort_by_key(|entry| entry.to_string());
 
-    Ok(Value::new_array(entries))
+    Ok(Value::new_list(entries))
 }
 
 // ====================================================================
@@ -955,7 +955,7 @@ mod tests {
     }
 
     fn bytes(values: &[i64]) -> Value {
-        Value::new_array(values.iter().copied().map(Value::Integer).collect())
+        Value::new_list(values.iter().copied().map(Value::Integer).collect())
     }
 
     #[test]
@@ -988,11 +988,11 @@ mod tests {
     fn byte_value_conversion_reserves_output_and_preserves_contents() {
         let result = bytes_value(vec![0, 1, 255]).unwrap();
         let Value::Object(handle) = result else {
-            panic!("byte list must be an array")
+            panic!("byte list must be an list")
         };
         let object = handle.borrow();
         let Object::List(values) = &*object else {
-            panic!("byte list must be an array")
+            panic!("byte list must be an list")
         };
         assert_eq!(
             values,
@@ -1018,10 +1018,10 @@ mod tests {
 
         let lines = native_file_read_lines(std::slice::from_ref(&path_value)).unwrap();
         let Value::Object(handle) = lines else {
-            panic!("file_read_lines() must return an array")
+            panic!("file_read_lines() must return an list")
         };
         let Object::List(items) = &*handle.borrow() else {
-            panic!("file_read_lines() must return an array")
+            panic!("file_read_lines() must return an list")
         };
         assert_eq!(items.len(), 2);
         assert_eq!(items[0], string("a"));
@@ -1112,10 +1112,10 @@ mod tests {
 
         let entries = native_file_read_dir(&[nested_value]).unwrap();
         let Value::Object(handle) = entries else {
-            panic!("read_dir() must return an array")
+            panic!("read_dir() must return an list")
         };
         let Object::List(entries) = &*handle.borrow() else {
-            panic!("read_dir() must return an array")
+            panic!("read_dir() must return an list")
         };
         assert_eq!(entries.len(), 2);
 

@@ -32,7 +32,7 @@ pub fn native_list(args: &[Value]) -> Result<Value, RuntimeError> {
         });
     }
 
-    crate::runtime::iterator::drain_to_array(&args[0])
+    crate::runtime::iterator::drain_to_list(&args[0])
 }
 /// Crée un range paresseux.
 ///

@@ -34,9 +34,9 @@ pub enum RuntimeError {
 
     IndexOutOfBounds,
 
-    ArrayIndexNotInteger,
+    ListIndexNotInteger,
 
-    ArrayIndexOutOfBounds {
+    ListIndexOutOfBounds {
         index: usize,
         length: usize,
     },
@@ -234,16 +234,16 @@ impl std::fmt::Display for RuntimeError {
                 write!(f, "Operator '?' requires Option or Result, found {found}.")
             }
 
-            RuntimeError::ArrayIndexNotInteger => {
-                write!(f, "Array index must be an integer.")
+            RuntimeError::ListIndexNotInteger => {
+                write!(f, "List index must be an integer.")
             }
 
-            RuntimeError::ArrayIndexOutOfBounds { index, length } => {
-                write!(f, "Array index {index} out of bounds for length {length}.")
+            RuntimeError::ListIndexOutOfBounds { index, length } => {
+                write!(f, "List index {index} out of bounds for length {length}.")
             }
 
             RuntimeError::IndexOutOfBounds => {
-                write!(f, "Array index out of bounds")
+                write!(f, "List index out of bounds")
             }
 
             RuntimeError::TaskCaptureNotAllowed => {
@@ -521,8 +521,8 @@ impl RuntimeError {
             RuntimeError::ResultUnwrap { .. } => "ResultUnwrap",
             RuntimeError::TryOperandType { .. } => "TryOperandType",
             RuntimeError::IndexOutOfBounds => "IndexOutOfBounds",
-            RuntimeError::ArrayIndexNotInteger => "ArrayIndexNotInteger",
-            RuntimeError::ArrayIndexOutOfBounds { .. } => "ArrayIndexOutOfBounds",
+            RuntimeError::ListIndexNotInteger => "ListIndexNotInteger",
+            RuntimeError::ListIndexOutOfBounds { .. } => "ListIndexOutOfBounds",
             RuntimeError::NotIndexable => "NotIndexable",
             RuntimeError::NotObject => "NotObject",
             RuntimeError::ImmutableValue(_) => "ImmutableValue",
@@ -634,7 +634,7 @@ impl RuntimeError {
                     .with_found(format!("{found} argument(s)"))
             }
 
-            RuntimeError::ArrayIndexOutOfBounds { index, length } => {
+            RuntimeError::ListIndexOutOfBounds { index, length } => {
                 Diagnostic::new("index de tableau hors limites", 0, 0)
                     .with_expected(if *length == 0 {
                         "un tableau non vide".to_string()
@@ -644,7 +644,7 @@ impl RuntimeError {
                     .with_found(format!("{index}"))
             }
 
-            RuntimeError::ArrayIndexNotInteger => Diagnostic::new(
+            RuntimeError::ListIndexNotInteger => Diagnostic::new(
                 "l'index d'un tableau doit être un entier",
                 0,
                 0,
@@ -708,10 +708,10 @@ impl RuntimeError {
                 0,
                 0,
             )
-            .with_expected("array, tuple, range, dict ou iterator"),
+            .with_expected("list, tuple, range, dict ou iterator"),
 
             RuntimeError::NotIndexable => Diagnostic::new("cette valeur n'est pas indexable", 0, 0)
-                .with_expected("array, tuple, string ou object"),
+                .with_expected("list, tuple, string ou object"),
 
             RuntimeError::NotObject => {
                 Diagnostic::new("cette valeur n'est pas un objet", 0, 0).with_expected("object")
