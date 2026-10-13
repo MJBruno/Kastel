@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn resolved_call_exposes_intrinsic_identity() {
-        let spawn = crate::compiler::builtin_types::spec("spawn")
+        let spawn = crate::compiler::builtin_types::spec(crate::compiler::builtin_types::Intrinsic::Spawn.symbol())
             .expect("spawn est un intrinsèque enregistré")
             .clone();
         let resolved = ResolvedCall::special(CallTarget::Native(spawn), Type::Dynamic);

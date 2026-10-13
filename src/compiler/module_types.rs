@@ -468,7 +468,8 @@ export async func compute(value: int) -> int {
             &parse(
                 r#"
 from workers import compute;
-let task: Task<int> = spawn(compute, 21);
+import std.thread;
+let task: Task<int> = thread.spawn(compute, 21);
 "#,
             ),
             TypeCheckContext::new(main, loader),

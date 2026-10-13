@@ -1,7 +1,9 @@
 //! Entrées/sorties fichier natives.
 //!
-//! Opérations stateless de `std.fs` et handles persistants `File`/`OpenOptions`
-//! pour `std.io`. Les handles sont intégrés à l’objet runtime et au GC.
+//! Primitives natives pour les opérations de fichiers et de répertoires.
+//! La surface Kastel les expose séparément via `std.fs` et `std.directory`;
+//! les handles persistants `File`/`OpenOptions` et les flux tamponnés sont
+//! exposés par les API correspondantes et restent intégrés au GC.
 
 use std::collections::HashMap;
 use std::fs;
@@ -72,18 +74,18 @@ fn checked_directory_name_total(
 ) -> Result<usize, RuntimeError> {
     if entry_count >= MAX_DIRECTORY_ENTRIES {
         return Err(RuntimeError::ModuleError(format!(
-            "file.read_dir: entry count exceeds the {MAX_DIRECTORY_ENTRIES}-entry limit"
+            "directory.read_dir: entry count exceeds the {MAX_DIRECTORY_ENTRIES}-entry limit"
         )));
     }
 
     let total = total_name_bytes
         .checked_add(next_name_bytes)
         .ok_or_else(|| {
-            RuntimeError::ModuleError("file.read_dir: total entry-name size overflow".into())
+            RuntimeError::ModuleError("directory.read_dir: total entry-name size overflow".into())
         })?;
     if total > MAX_FILE_READ_SIZE {
         return Err(RuntimeError::ModuleError(format!(
-            "file.read_dir: entry names exceed the {MAX_FILE_READ_SIZE}-byte total limit"
+            "directory.read_dir: entry names exceed the {MAX_FILE_READ_SIZE}-byte total limit"
         )));
     }
 
@@ -101,7 +103,7 @@ fn push_directory_entry(
     if entries.len() == entries.capacity() {
         entries.try_reserve(1).map_err(|error| {
             RuntimeError::ModuleError(format!(
-                "file.read_dir: {path}: cannot allocate directory entry list: {error}"
+                "directory.read_dir: {path}: cannot allocate directory entry list: {error}"
             ))
         })?;
     }
@@ -109,7 +111,7 @@ fn push_directory_entry(
     let mut owned_name = String::new();
     owned_name.try_reserve_exact(name.len()).map_err(|error| {
         RuntimeError::ModuleError(format!(
-            "file.read_dir: {path}: cannot allocate entry name: {error}"
+            "directory.read_dir: {path}: cannot allocate entry name: {error}"
         ))
     })?;
     owned_name.push_str(name);
@@ -120,7 +122,16 @@ fn push_directory_entry(
 }
 
 fn io_error(operation: &str, path: &str, error: std::io::Error) -> RuntimeError {
-    RuntimeError::ModuleError(format!("file.{operation}: {path}: {error}"))
+    namespaced_io_error("fs", operation, path, error)
+}
+
+fn namespaced_io_error(
+    namespace: &str,
+    operation: &str,
+    path: &str,
+    error: std::io::Error,
+) -> RuntimeError {
+    RuntimeError::ModuleError(format!("{namespace}.{operation}: {path}: {error}"))
 }
 
 fn expect_byte_list(value: &Value) -> Result<Vec<u8>, RuntimeError> {
@@ -135,13 +146,13 @@ fn expect_byte_list(value: &Value) -> Result<Vec<u8>, RuntimeError> {
 
     if elements.len() > MAX_FILE_READ_SIZE {
         return Err(RuntimeError::ModuleError(format!(
-            "file: byte list exceeds the {MAX_FILE_READ_SIZE}-element limit"
+            "fs: byte list exceeds the {MAX_FILE_READ_SIZE}-element limit"
         )));
     }
 
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(elements.len()).map_err(|error| {
-        RuntimeError::ModuleError(format!("file: cannot allocate byte buffer: {error}"))
+        RuntimeError::ModuleError(format!("fs: cannot allocate byte buffer: {error}"))
     })?;
     for value in elements {
         match value {
@@ -155,7 +166,7 @@ fn expect_byte_list(value: &Value) -> Result<Vec<u8>, RuntimeError> {
 fn bytes_value(bytes: Vec<u8>) -> Result<Value, RuntimeError> {
     let mut values = Vec::new();
     values.try_reserve_exact(bytes.len()).map_err(|error| {
-        RuntimeError::ModuleError(format!("file: cannot allocate byte list: {error}"))
+        RuntimeError::ModuleError(format!("fs: cannot allocate byte list: {error}"))
     })?;
     values.extend(
         bytes
@@ -192,14 +203,14 @@ pub fn native_file_read_lines(args: &[Value]) -> Result<Value, RuntimeError> {
     let line_count = content.lines().count();
     if line_count > MAX_FILE_LINES {
         return Err(RuntimeError::ModuleError(format!(
-            "file.read_lines: {path}: line count exceeds the {MAX_FILE_LINES}-line limit"
+            "fs.read_lines: {path}: line count exceeds the {MAX_FILE_LINES}-line limit"
         )));
     }
 
     let mut lines = Vec::new();
     lines.try_reserve_exact(line_count).map_err(|error| {
         RuntimeError::ModuleError(format!(
-            "file.read_lines: {path}: cannot allocate line list: {error}"
+            "fs.read_lines: {path}: cannot allocate line list: {error}"
         ))
     })?;
     lines.extend(
@@ -324,7 +335,7 @@ pub fn native_file_size(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let size = i64::try_from(metadata.len()).map_err(|_| {
         RuntimeError::ModuleError(format!(
-            "file.size: {path}: file size exceeds Kastel integer range"
+            "fs.size_of: {path}: file size exceeds Kastel integer range"
         ))
     })?;
 
@@ -375,7 +386,8 @@ pub fn native_file_canonicalize(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let path = expect_string(&args[0])?;
     let canonical =
-        fs::canonicalize(&path).map_err(|error| io_error("canonicalize", &path, error))?;
+        fs::canonicalize(&path)
+            .map_err(|error| namespaced_io_error("path", "canonicalize", &path, error))?;
 
     Ok(Value::new_string(canonical.to_string_lossy().into_owned()))
 }
@@ -394,7 +406,7 @@ pub fn native_file_metadata(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let size = i64::try_from(metadata.len()).map_err(|_| {
         RuntimeError::ModuleError(format!(
-            "file.metadata: {path}: file size exceeds Kastel integer range"
+            "fs.metadata: {path}: file size exceeds Kastel integer range"
         ))
     })?;
 
@@ -422,7 +434,7 @@ pub fn native_file_create_dir(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    fs::create_dir(&path).map_err(|error| io_error("create_dir", &path, error))?;
+    fs::create_dir(&path).map_err(|error| namespaced_io_error("directory", "create_dir", &path, error))?;
 
     Ok(Value::None)
 }
@@ -436,7 +448,7 @@ pub fn native_file_create_dir_all(args: &[Value]) -> Result<Value, RuntimeError>
     }
 
     let path = expect_string(&args[0])?;
-    fs::create_dir_all(&path).map_err(|error| io_error("create_dir_all", &path, error))?;
+    fs::create_dir_all(&path).map_err(|error| namespaced_io_error("directory", "create_dir_all", &path, error))?;
 
     Ok(Value::None)
 }
@@ -450,7 +462,7 @@ pub fn native_file_remove_dir(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    fs::remove_dir(&path).map_err(|error| io_error("remove_dir", &path, error))?;
+    fs::remove_dir(&path).map_err(|error| namespaced_io_error("directory", "remove_dir", &path, error))?;
 
     Ok(Value::None)
 }
@@ -464,7 +476,7 @@ pub fn native_file_remove_dir_all(args: &[Value]) -> Result<Value, RuntimeError>
     }
 
     let path = expect_string(&args[0])?;
-    fs::remove_dir_all(&path).map_err(|error| io_error("remove_dir_all", &path, error))?;
+    fs::remove_dir_all(&path).map_err(|error| namespaced_io_error("directory", "remove_dir_all", &path, error))?;
 
     Ok(Value::None)
 }
@@ -481,8 +493,8 @@ pub fn native_file_read_dir(args: &[Value]) -> Result<Value, RuntimeError> {
     let mut entries = Vec::new();
     let mut total_name_bytes = 0usize;
 
-    for entry in fs::read_dir(&path).map_err(|error| io_error("read_dir", &path, error))? {
-        let entry = entry.map_err(|error| io_error("read_dir", &path, error))?;
+    for entry in fs::read_dir(&path).map_err(|error| namespaced_io_error("directory", "read_dir", &path, error))? {
+        let entry = entry.map_err(|error| namespaced_io_error("directory", "read_dir", &path, error))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
         push_directory_entry(&mut entries, &name, &mut total_name_bytes, &path)?;

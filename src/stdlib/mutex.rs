@@ -16,5 +16,8 @@ pub fn native_mutex(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("mutex".into(), Value::NativeFunction(native_mutex));
+    globals.insert(
+        "__kastel_sync_mutex".into(),
+        Value::NativeFunction(native_mutex),
+    );
 }

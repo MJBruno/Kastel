@@ -1,5 +1,6 @@
-// std/thread.ks — P5
-// API coopérative officielle : tâches et sélection typée.
+// std/thread.ks
+// API publique pour les tâches, le scheduler coopératif et select().
+// Les symboles __kastel_thread_* sont des points d’entrée internes du compilateur.
 
 export type SelectResult<T> = {
     index: int,
@@ -7,16 +8,38 @@ export type SelectResult<T> = {
     closed: bool
 };
 
+export func spawn<T>(task: func() -> T) -> Task<T> {
+    return __kastel_thread_spawn(task);
+}
+
+export func spawn<A, T>(task: func(A) -> T, arg: A) -> Task<T> {
+    return __kastel_thread_spawn(task, arg);
+}
+
+export func spawn<A, B, T>(task: func(A, B) -> T, first: A, second: B) -> Task<T> {
+    return __kastel_thread_spawn(task, first, second);
+}
+
+export func spawn<A, B, C, T>(
+    task: func(A, B, C) -> T,
+    first: A,
+    second: B,
+    third: C
+) -> Task<T> {
+    return __kastel_thread_spawn(task, first, second, third);
+}
+
+// Alias explicites conservés pour les programmes utilisant l'ancienne API.
 export func spawn_task<T>(task: func() -> T) -> Task<T> {
-    return spawn(task);
+    return __kastel_thread_spawn(task);
 }
 
 export func spawn_task<A, T>(task: func(A) -> T, arg: A) -> Task<T> {
-    return spawn(task, arg);
+    return __kastel_thread_spawn(task, arg);
 }
 
 export func spawn_task<A, B, T>(task: func(A, B) -> T, first: A, second: B) -> Task<T> {
-    return spawn(task, first, second);
+    return __kastel_thread_spawn(task, first, second);
 }
 
 export func spawn_task<A, B, C, T>(
@@ -25,7 +48,16 @@ export func spawn_task<A, B, C, T>(
     second: B,
     third: C
 ) -> Task<T> {
-    return spawn(task, first, second, third);
+    return __kastel_thread_spawn(task, first, second, third);
+}
+
+// API brute compatible avec le contrat VM : (index, valeur, fermé).
+export func select<T>(channels: List<Channel<T>>) {
+    return __kastel_thread_select(channels);
+}
+
+export func select<T>(channels: List<Channel<T>>, timeout_ms: int) {
+    return __kastel_thread_select(channels, timeout_ms);
 }
 
 // Sélection réceptionnelle typée.
@@ -33,7 +65,7 @@ export func spawn_task<A, B, C, T>(
 // - closed == true : le canal sélectionné est fermé et value == None.
 // - index == -1 : timeout, avec value == None.
 export func select_channels<T>(channels: List<Channel<T>>) -> SelectResult<T> {
-    let raw = select(channels);
+    let raw = __kastel_thread_select(channels);
     let index = raw[0];
     let closed = raw[2];
 
@@ -45,7 +77,7 @@ export func select_channels<T>(channels: List<Channel<T>>) -> SelectResult<T> {
 }
 
 export func select_channels<T>(channels: List<Channel<T>>, timeout_ms: int) -> SelectResult<T> {
-    let raw = select(channels, timeout_ms);
+    let raw = __kastel_thread_select(channels, timeout_ms);
     let index = raw[0];
     let closed = raw[2];
 
@@ -60,8 +92,12 @@ export func yield_now() -> None {
     yield();
 }
 
+export func sleep(milliseconds: int) -> None {
+    __kastel_thread_sleep(milliseconds);
+}
+
 export func sleep_ms(milliseconds: int) -> None {
-    sleep(milliseconds);
+    __kastel_thread_sleep(milliseconds);
 }
 
 // Opérations fonctionnelles typées sur Task<T>.

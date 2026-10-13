@@ -26,5 +26,8 @@ pub fn native_condvar(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("condvar".into(), Value::NativeFunction(native_condvar));
+    globals.insert(
+        "__kastel_sync_condvar".into(),
+        Value::NativeFunction(native_condvar),
+    );
 }

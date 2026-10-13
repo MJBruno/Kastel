@@ -1,5 +1,5 @@
 // Compteur coopératif de tâches.
 
 export func create() -> WaitGroup {
-    return wait_group();
+    return __kastel_sync_wait_group();
 }

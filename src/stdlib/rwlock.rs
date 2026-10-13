@@ -17,5 +17,8 @@ pub fn native_rwlock(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("rwlock".into(), Value::NativeFunction(native_rwlock));
+    globals.insert(
+        "__kastel_sync_rwlock".into(),
+        Value::NativeFunction(native_rwlock),
+    );
 }

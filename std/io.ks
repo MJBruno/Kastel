@@ -1,6 +1,6 @@
 // std/io.ks
-// Entrées/sorties de console uniquement. Les opérations fichier et chemin
-// sont centralisées dans std.fs.
+// Entrées/sorties de console uniquement. Les opérations de fichiers sont
+// dans std.fs, les chemins dans std.path et les répertoires dans std.directory.
 
 export func print_value(value: dynamic) -> str {
     return print(value);

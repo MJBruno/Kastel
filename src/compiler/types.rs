@@ -387,7 +387,7 @@ impl Type {
                     return false;
                 }
 
-                // `channel()` sans paramètre explicite produit `Channel<dynamic>`.
+                // `sync.channel()` sans paramètre explicite produit `Channel<dynamic>`.
                 // Une annotation `Channel<T>` peut spécialiser ce canal ; la
                 // liaison locale porte ensuite le type statique déclaré.
                 if actual_name.eq_ignore_ascii_case("Channel")

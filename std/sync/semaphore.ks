@@ -1,5 +1,5 @@
 // Sémaphore coopératif.
 
 export func create(capacity: int) -> Semaphore {
-    return semaphore(capacity);
+    return __kastel_sync_semaphore(capacity);
 }

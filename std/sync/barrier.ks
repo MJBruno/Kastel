@@ -1,5 +1,5 @@
 // Barrière coopérative.
 
 export func create(parties: int) -> Barrier {
-    return barrier(parties);
+    return __kastel_sync_barrier(parties);
 }

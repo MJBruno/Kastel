@@ -24,5 +24,8 @@ pub fn native_channel(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("channel".into(), Value::NativeFunction(native_channel));
+    globals.insert(
+        "__kastel_sync_channel".into(),
+        Value::NativeFunction(native_channel),
+    );
 }

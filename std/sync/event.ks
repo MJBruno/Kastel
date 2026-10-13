@@ -1,5 +1,5 @@
 // Événement coopératif.
 
 export func create() -> Event {
-    return event();
+    return __kastel_sync_event();
 }

@@ -17,7 +17,10 @@ use super::{
     types::{FunctionType, GenericConstraint, Type},
 };
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 #[derive(Clone)]
 pub struct TypeCheckContext {
@@ -136,6 +139,8 @@ pub struct TypeChecker {
     current_self_type: Option<Type>,
     current_interface: bool,
     context: Option<TypeCheckContext>,
+    /// Les symboles `__kastel_*` sont privés à la bibliothèque standard.
+    internal_natives_visible: bool,
 
     /// Décisions sémantiques des call-sites collectées pendant la vérification.
     /// Le compilateur les consomme ensuite sans refaire la résolution des
@@ -197,6 +202,20 @@ enum OperatorMethodLookup {
     ArgumentMismatch,
     /// Une méthode compatible a été trouvée ; type de retour déclaré.
     Resolved(Type),
+}
+
+/// Canonicalise un chemin source qui peut être synthétique pendant les tests.
+/// Les modules réels existent et sont canonicalisés intégralement ; pour un
+/// fichier temporaire absent, on canonicalise son parent existant afin que les
+/// chemins du répertoire `std` restent comparables (notamment sous Windows).
+fn canonicalize_path_with_missing_leaf(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = path.canonicalize() {
+        return Some(canonical);
+    }
+
+    let file_name = path.file_name()?;
+    let parent = path.parent()?.canonicalize().ok()?;
+    Some(parent.join(file_name))
 }
 
 impl TypeChecker {
@@ -332,8 +351,17 @@ impl TypeChecker {
     }
 
     fn new() -> Self {
+        Self::new_with_native_visibility(false)
+    }
+
+    fn new_with_native_visibility(include_internal_natives: bool) -> Self {
         let mut globals = HashMap::new();
-        for (name, ty) in builtin_types::all() {
+        let native_types = if include_internal_natives {
+            builtin_types::all()
+        } else {
+            builtin_types::public_all()
+        };
+        for (name, ty) in native_types {
             globals.insert(
                 name,
                 Binding {
@@ -364,13 +392,25 @@ impl TypeChecker {
             function_overloads: HashMap::new(),
             local_functions: vec![HashMap::new()],
             context: None,
+            internal_natives_visible: include_internal_natives,
             resolved_calls: ResolvedCallTable::default(),
             resolved_members: ResolvedMemberTable::default(),
         }
     }
 
     fn new_with_context(context: TypeCheckContext) -> Self {
-        let mut checker = Self::new();
+        // Les symboles `__kastel_*` sont accessibles uniquement pendant
+        // l'analyse des fichiers de la bibliothèque standard. Le runtime les
+        // conserve pour ses wrappers, mais un module applicatif ne peut pas
+        // les appeler directement en contournant `std.thread` / `std.sync`.
+        let std_root_path = context.module_loader.resolver().std_root();
+        let current_module = canonicalize_path_with_missing_leaf(&context.current_module)
+            .unwrap_or_else(|| context.current_module.clone());
+        let std_root = canonicalize_path_with_missing_leaf(std_root_path)
+            .unwrap_or_else(|| std_root_path.to_path_buf());
+        let include_internal_natives = current_module.starts_with(&std_root);
+
+        let mut checker = Self::new_with_native_visibility(include_internal_natives);
         checker.context = Some(context);
         checker
     }
@@ -4355,11 +4395,42 @@ impl TypeChecker {
                 Literal::None => Type::None,
             }),
 
-            Expression::Variable(name) => Ok(self
-                .lookup(name)
-                .map(|binding| binding.ty)
-                .or_else(|| self.functions.get(name).cloned().map(Type::Function))
-                .unwrap_or(Type::Dynamic)),
+            Expression::Variable(name) => {
+                let binding = self.lookup(name);
+                let function = self.functions.get(name).cloned().map(Type::Function);
+                let is_user_defined = binding.is_some() || function.is_some();
+                let is_internal_native = builtin_types::spec(name)
+                    .is_some_and(|spec| spec.name.starts_with("__kastel_"));
+                let is_hidden_concurrency_global = matches!(
+                    name.as_str(),
+                    "spawn"
+                        | "sleep"
+                        | "select"
+                        | "channel"
+                        | "mutex"
+                        | "semaphore"
+                        | "wait_group"
+                        | "barrier"
+                        | "rwlock"
+                        | "event"
+                        | "condvar"
+                );
+
+                if !self.internal_natives_visible
+                    && !is_user_defined
+                    && (is_internal_native || is_hidden_concurrency_global)
+                {
+                    return Err(CompileError::UndefinedVariable {
+                        name: name.clone(),
+                        suggestion: None,
+                    });
+                }
+
+                Ok(binding
+                    .map(|binding| binding.ty)
+                    .or(function)
+                    .unwrap_or(Type::Dynamic))
+            }
 
             Expression::Unary {
                 operator, right, ..
@@ -5436,7 +5507,7 @@ impl TypeChecker {
 
                 if !matches!(duration_type, Type::Int | Type::Dynamic) {
                     return Err(CompileError::WrongArgumentType {
-                        function: spec.name.into(),
+                        function: spec.public_name().into(),
                         index: 0,
                         expected: "int".into(),
                         found: duration_type.to_string(),
@@ -5451,7 +5522,7 @@ impl TypeChecker {
                     let timeout_type = self.check_expression(timeout)?;
                     if !matches!(timeout_type, Type::Int | Type::Dynamic) {
                         return Err(CompileError::WrongArgumentType {
-                            function: spec.name.into(),
+                            function: spec.public_name().into(),
                             index: 1,
                             expected: "int".into(),
                             found: timeout_type.to_string(),
@@ -5497,7 +5568,7 @@ impl TypeChecker {
                         Type::Tuple(types) if types.len() == 2 => {
                             if !is_channel(&types[0]) {
                                 return Err(CompileError::WrongArgumentType {
-                                    function: spec.name.into(),
+                                    function: spec.public_name().into(),
                                     index: 0,
                                     expected: "List<Channel<dynamic>> or List<(Channel<dynamic>, dynamic)>".into(),
                                     found: types[0].to_string(),
@@ -5508,7 +5579,7 @@ impl TypeChecker {
                                 && !checker.are_assignable(&types[1], &element_type)
                             {
                                 return Err(CompileError::WrongArgumentType {
-                                    function: spec.name.into(),
+                                    function: spec.public_name().into(),
                                     index: 0,
                                     expected: format!(
                                         "List<(Channel<{element_type}>, {element_type})>"
@@ -5520,7 +5591,7 @@ impl TypeChecker {
                             Ok(())
                         }
                         _ => Err(CompileError::WrongArgumentType {
-                            function: spec.name.into(),
+                            function: spec.public_name().into(),
                             index: 0,
                             expected: "List<Channel<dynamic>> or List<(Channel<dynamic>, dynamic)>"
                                 .into(),
@@ -5533,7 +5604,7 @@ impl TypeChecker {
                     Type::List(element_type) => {
                         if !is_select_case(element_type) {
                             return Err(CompileError::WrongArgumentType {
-                                function: spec.name.into(),
+                                function: spec.public_name().into(),
                                 index: 0,
                                 expected:
                                     "List<Channel<dynamic>> or List<(Channel<dynamic>, dynamic)>"
@@ -5546,7 +5617,7 @@ impl TypeChecker {
                     Type::ListDynamic | Type::Dynamic => {}
                     _ => {
                         return Err(CompileError::WrongArgumentType {
-                            function: spec.name.into(),
+                            function: spec.public_name().into(),
                             index: 0,
                             expected: "List<Channel<dynamic>> or List<(Channel<dynamic>, dynamic)>"
                                 .into(),
@@ -5571,7 +5642,7 @@ impl TypeChecker {
                 let task_arguments = &arguments[1..];
                 let function_name = format!(
                     "{}({})",
-                    spec.name,
+                    spec.public_name(),
                     self.expression_name(
                         arguments
                             .first()
@@ -5605,7 +5676,7 @@ impl TypeChecker {
                     let capacity_type = self.check_expression(capacity)?;
                     if !matches!(capacity_type, Type::Int | Type::Dynamic) {
                         return Err(CompileError::WrongArgumentType {
-                            function: spec.name.into(),
+                            function: spec.public_name().into(),
                             index: 0,
                             expected: "int".into(),
                             found: capacity_type.to_string(),
@@ -5618,7 +5689,7 @@ impl TypeChecker {
                     [argument] => self.resolve_type(argument),
                     _ => {
                         return Err(CompileError::InvalidGenericArity {
-                            name: spec.name.into(),
+                            name: spec.public_name().into(),
                             expected: 1,
                             found: generic_args.len(),
                         });
@@ -5636,7 +5707,7 @@ impl TypeChecker {
                     let argument_type = self.check_expression(argument)?;
                     if !matches!(argument_type, Type::Int | Type::Dynamic) {
                         return Err(CompileError::WrongArgumentType {
-                            function: spec.name.into(),
+                            function: spec.public_name().into(),
                             index,
                             expected: "int".into(),
                             found: argument_type.to_string(),
@@ -5665,7 +5736,7 @@ impl TypeChecker {
                 let program_type = self.check_expression(&arguments[0])?;
                 if !matches!(program_type, Type::Str | Type::Dynamic) {
                     return Err(CompileError::WrongArgumentType {
-                        function: spec.name.into(),
+                        function: spec.public_name().into(),
                         index: 0,
                         expected: "str".into(),
                         found: program_type.to_string(),
@@ -5682,7 +5753,7 @@ impl TypeChecker {
                 };
                 if !valid_arguments {
                     return Err(CompileError::WrongArgumentType {
-                        function: spec.name.into(),
+                        function: spec.public_name().into(),
                         index: 1,
                         expected: "List<str> or tuple of str values".into(),
                         found: arguments_type.to_string(),
@@ -5693,7 +5764,7 @@ impl TypeChecker {
                     let timeout_type = self.check_expression(timeout)?;
                     if !matches!(timeout_type, Type::Int | Type::Dynamic) {
                         return Err(CompileError::WrongArgumentType {
-                            function: spec.name.into(),
+                            function: spec.public_name().into(),
                             index: 2,
                             expected: "int (timeout in milliseconds)".into(),
                             found: timeout_type.to_string(),
@@ -5740,6 +5811,38 @@ impl TypeChecker {
         }
     }
 
+    /// Résout les points d'entrée du runtime derrière l'API publique des
+    /// modules standards. Cela conserve les règles intrinsèques de `spawn`,
+    /// `sleep`, `select` et le comportement par défaut de `sync.channel()` sans
+    /// réexposer ces symboles comme variables globales.
+    fn std_namespace_native_spec(
+        &self,
+        object_type: &Type,
+        member_name: &str,
+    ) -> Option<&'static builtin_types::NativeSpec> {
+        let Type::Module(module_path) = object_type else {
+            return None;
+        };
+        let context = self.context.as_ref()?;
+        let module_path = canonicalize_path_with_missing_leaf(Path::new(module_path.as_str()))?;
+        let std_root =
+            canonicalize_path_with_missing_leaf(context.module_loader.resolver().std_root())?;
+
+        if module_path.parent()? != std_root.as_path() {
+            return None;
+        }
+
+        let module_name = module_path.file_stem()?.to_str()?;
+        let native_name = match (module_name, member_name) {
+            ("thread", "spawn") => builtin_types::Intrinsic::Spawn.symbol(),
+            ("thread", "sleep") => builtin_types::Intrinsic::Sleep.symbol(),
+            ("thread", "select") => builtin_types::Intrinsic::Select.symbol(),
+            ("sync", "channel") => "__kastel_sync_channel",
+            _ => return None,
+        };
+        builtin_types::spec(native_name)
+    }
+
     /// Résout un appel membre en conservant la même métadonnée sémantique
     /// minimale que les appels non-membres. La découverte de la méthode
     /// reste spécifique au type, mais la sélection et la validation de sa
@@ -5752,6 +5855,16 @@ impl TypeChecker {
         arguments: &[Expression],
     ) -> Result<Option<ResolvedCall>, CompileError> {
         let object_type = self.check_expression(object)?;
+
+        if let Some(spec) = self.std_namespace_native_spec(&object_type, member_name) {
+            let spec = spec.clone();
+            if let Some(return_type) = self.check_native_call(&spec, generic_args, arguments)? {
+                return Ok(Some(ResolvedCall::special(
+                    CallTarget::Native(spec),
+                    return_type,
+                )));
+            }
+        }
 
         // Méthodes d'instance puis méthodes statiques partagent le même
         // noyau de résolution d'overload. L'instance reste prioritaire.
@@ -7711,6 +7824,32 @@ mod tests {
         let tokens = Lexer::new(source.to_string()).scan_token().unwrap();
         let statements = Parser::new(tokens).parse().unwrap();
         TypeChecker::check_for_compiler(&statements, None)
+    }
+
+    fn check_for_compiler_in_std(source: &str) -> Result<TypeCheckResult, CompileError> {
+        let tokens = Lexer::new(source.to_string()).scan_token().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let project_root = std::env::current_dir().expect("répertoire de travail disponible");
+        let resolver = crate::module::resolver::ModuleResolver::new(project_root);
+        let current_module = resolver.std_root().join("__kastel_type_checker_test.ks");
+        let loader = Rc::new(ModuleTypeLoader::new(resolver));
+        let context = TypeCheckContext::new(current_module, loader);
+        TypeChecker::check_for_compiler(&statements, Some(context))
+    }
+
+    fn compile_as_user(source: &str) -> Result<(), CompileError> {
+        let tokens = Lexer::new(source.to_string()).scan_token().unwrap();
+        let statements = Parser::new(tokens).parse().unwrap();
+        let project_root = std::env::current_dir().expect("répertoire de travail disponible");
+        let resolver = crate::module::resolver::ModuleResolver::new(project_root.clone());
+        let current_module = project_root.join("__kastel_user_visibility_test.ks");
+        let loader = Rc::new(ModuleTypeLoader::new(resolver));
+        let context = TypeCheckContext::new(current_module, loader);
+        let mut compiler = crate::compiler::compiler::Compiler::new();
+        crate::stdlib::execute_native(&mut compiler);
+        compiler
+            .compile_with_context(&statements, context)
+            .map(|_| ())
     }
 
     #[test]
@@ -9959,10 +10098,45 @@ let list_values: Iterator<int> = [1, 2, 3].iter();
     }
 
     #[test]
+    fn user_code_cannot_reference_global_concurrency_primitives() {
+        for name in [
+            "spawn",
+            "sleep",
+            "select",
+            "channel",
+            "mutex",
+            "semaphore",
+            "wait_group",
+            "barrier",
+            "rwlock",
+            "event",
+            "condvar",
+            "__kastel_thread_spawn",
+            "__kastel_thread_sleep",
+            "__kastel_thread_select",
+            "__kastel_sync_channel",
+            "__kastel_sync_mutex",
+            "__kastel_sync_semaphore",
+            "__kastel_sync_wait_group",
+            "__kastel_sync_barrier",
+            "__kastel_sync_rwlock",
+            "__kastel_sync_event",
+            "__kastel_sync_condvar",
+        ] {
+            let source = format!("let value = {name};");
+            assert!(
+                compile_as_user(&source).is_err(),
+                "la globale doit être inaccessible: {name}"
+            );
+        }
+        assert!(compile_as_user("yield();").is_ok(), "yield() reste global");
+    }
+
+    #[test]
     fn compiler_check_collects_intrinsic_call_metadata() {
-        let result = check_for_compiler(
+        let result = check_for_compiler_in_std(
             r#"
-let task = spawn(func() {
+let task = __kastel_thread_spawn(func() {
 });
 "#,
         )
@@ -10064,10 +10238,13 @@ for value in range(0, 5) {
         let range = check("let value: Range = range(0, 5);");
         assert!(range.is_ok(), "range doit être résolu via le contrat natif");
 
-        let channel = check("let c: Channel<int> = channel<int>(4);");
+        // Le constructeur de canal n'est plus une native globale publique.
+        // Vérifier son contrat natif dans le contexte std, via son symbole interne.
+        let channel =
+           check_for_compiler_in_std("let c: Channel<int> = __kastel_sync_channel<int>(4);");
         assert!(
             channel.is_ok(),
-            "channel doit être résolu via le contrat natif"
+            "le constructeur interne de channel doit être résolu via le contrat natif: {channel:?}"
         );
 
         let set = check("let values: Set<int> = Set(1, 2, 3);");

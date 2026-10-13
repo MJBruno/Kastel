@@ -270,6 +270,9 @@ export const total = junk.size();
         .unwrap();
 
     let main_source = r#"
+import std.thread;
+import std.sync;
+
 func waiting_worker(ch) -> int {
     let payload = [777];
     ch.recv();
@@ -277,8 +280,8 @@ func waiting_worker(ch) -> int {
 }
 
 func coordinator() -> int {
-    let ch = channel();
-    let worker = spawn(waiting_worker, ch);
+    let ch = sync.channel();
+    let worker = thread.spawn(waiting_worker, ch);
 
     // Laisser le worker initialiser `payload`, puis le bloquer dans recv().
     yield();
@@ -290,7 +293,7 @@ func coordinator() -> int {
     return worker.join();
 }
 
-let coordinator_task = spawn(coordinator);
+let coordinator_task = thread.spawn(coordinator);
 let result = coordinator_task.join();
 "#;
 

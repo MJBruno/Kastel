@@ -14,15 +14,121 @@
 use std::rc::Rc;
 
 use crate::{
-    compiler::compiler::Compiler,
+    compiler::{
+        compiler::Compiler,
+        module_types::ModuleTypeLoader,
+        type_checker::TypeCheckContext,
+    },
     error::runtime_error::RuntimeError,
     frontend::{lexer::Lexer, parser::Parser},
+    module::{module::ModuleLoader, resolver::ModuleResolver},
     runtime::value::Value,
     stdlib::execute_native,
     vm::machine::VirtualMachine,
 };
 
+fn internal_test_source() -> (ModuleResolver, std::path::PathBuf) {
+    let project_root = std::env::current_dir().expect("répertoire de travail disponible");
+    let resolver = ModuleResolver::new(project_root);
+    let internal_file = resolver.std_root().join("__kastel_concurrency_test.ks");
+    (resolver, internal_file)
+}
+
+fn internal_test_context() -> TypeCheckContext {
+    let (resolver, internal_file) = internal_test_source();
+    let type_loader = Rc::new(ModuleTypeLoader::new(resolver));
+    TypeCheckContext::new(internal_file, type_loader)
+}
+
+// Les tests du scheduler continuent d'exercer les intrinsèques et natives
+// internes directement. L'API publique, elle, est testée séparément via
+// `std.thread` et `std.sync` ; les noms historiques ne doivent plus être des globals.
+fn internal_concurrency_source(source: &str) -> String {
+    let aliases = [
+        ("spawn", "__kastel_thread_spawn"),
+        ("sleep", "__kastel_thread_sleep"),
+        ("select", "__kastel_thread_select"),
+        ("channel", "__kastel_sync_channel"),
+        ("mutex", "__kastel_sync_mutex"),
+        ("semaphore", "__kastel_sync_semaphore"),
+        ("wait_group", "__kastel_sync_wait_group"),
+        ("barrier", "__kastel_sync_barrier"),
+        ("rwlock", "__kastel_sync_rwlock"),
+        ("event", "__kastel_sync_event"),
+        ("condvar", "__kastel_sync_condvar"),
+    ];
+    let bytes = source.as_bytes();
+    let mut output = String::with_capacity(source.len() + 32);
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let ch = source[i..].chars().next().expect("index UTF-8 valide");
+
+        // Les chaînes et commentaires sont copiés tels quels : on ne réécrit
+        // jamais du texte qui ne représente pas un appel de fonction.
+        if ch == '\'' || ch == '"' {
+            let delimiter = ch;
+            let start = i;
+            i += ch.len_utf8();
+            let mut escaped = false;
+            while i < bytes.len() {
+                let current = source[i..].chars().next().expect("index UTF-8 valide");
+                i += current.len_utf8();
+                if escaped {
+                    escaped = false;
+                } else if current == '\\' {
+                    escaped = true;
+                } else if current == delimiter {
+                    break;
+                }
+            }
+            output.push_str(&source[start..i]);
+            continue;
+        }
+        if ch == '/' && bytes.get(i + 1) == Some(&b'/') {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            output.push_str(&source[start..i]);
+            continue;
+        }
+
+        if ch == '_' || ch.is_ascii_alphabetic() {
+            let start = i;
+            i += ch.len_utf8();
+            while i < bytes.len() {
+                let next = source[i..].chars().next().expect("index UTF-8 valide");
+                if next == '_' || next.is_ascii_alphanumeric() {
+                    i += next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let word = &source[start..i];
+            let mut lookahead = i;
+            while lookahead < bytes.len() && (bytes[lookahead] as char).is_ascii_whitespace() {
+                lookahead += 1;
+            }
+            let preceded_by_dot = output.trim_end().ends_with('.');
+            if !preceded_by_dot && bytes.get(lookahead) == Some(&b'(') {
+                if let Some((_, internal)) = aliases.iter().find(|(public, _)| *public == word) {
+                    output.push_str(internal);
+                    continue;
+                }
+            }
+            output.push_str(word);
+            continue;
+        }
+
+        output.push(ch);
+        i += ch.len_utf8();
+    }
+    output
+}
+
 fn run_script(source: &str) -> (VirtualMachine, Result<(), RuntimeError>) {
+    let source = internal_concurrency_source(source);
     let tokens = Lexer::new(source.to_string())
         .scan_token()
         .expect("le lexer doit accepter le script de concurrence");
@@ -30,21 +136,30 @@ fn run_script(source: &str) -> (VirtualMachine, Result<(), RuntimeError>) {
         .parse()
         .expect("le parser doit accepter le script de concurrence");
 
+    let (resolver, internal_file) = internal_test_source();
+    let type_loader = Rc::new(ModuleTypeLoader::new(resolver.clone()));
+    let context = TypeCheckContext::new(internal_file.clone(), type_loader);
+
     let mut compiler = Compiler::new();
     execute_native(&mut compiler);
 
     let function = Rc::new(
         compiler
-            .compile(&statements)
+            .compile_with_context(&statements, context)
             .expect("le compilateur doit compiler le script de concurrence"),
     );
-    let mut vm = VirtualMachine::new(function, None);
+    // Le compilateur sait quel fichier héberge le script : fournir le même
+    // chemin au runtime évite un ModuleError si un chemin exécuté importe un
+    // module (les tests sans import gardent le même comportement).
+    let loader = ModuleLoader::with_resolver(resolver);
+    let mut vm = VirtualMachine::new_with_loader(function, Some(internal_file), loader);
     let result = vm.run().map(|_| ());
 
     (vm, result)
 }
 
 fn compile_only(source: &str) {
+    let source = internal_concurrency_source(source);
     let tokens = Lexer::new(source.to_string())
         .scan_token()
         .expect("le lexer doit accepter le script");
@@ -55,7 +170,7 @@ fn compile_only(source: &str) {
     let mut compiler = Compiler::new();
     execute_native(&mut compiler);
     compiler
-        .compile(&statements)
+        .compile_with_context(&statements, internal_test_context())
         .expect("le script doit être compilable");
 }
 
@@ -128,6 +243,7 @@ fn expect_runtime_error(source: &str, expected_kind: &str) {
 }
 
 fn expect_compile_error(source: &str) {
+    let source = internal_concurrency_source(source);
     let tokens = Lexer::new(source.to_string())
         .scan_token()
         .expect("le lexer doit accepter le script");
@@ -138,9 +254,56 @@ fn expect_compile_error(source: &str) {
     let mut compiler = Compiler::new();
     execute_native(&mut compiler);
     assert!(
-        compiler.compile(&statements).is_err(),
+        compiler
+            .compile_with_context(&statements, internal_test_context())
+            .is_err(),
         "une erreur de compilation était attendue"
     );
+}
+
+// Teste le chemin public par les modules réellement importés, sans réécriture.
+#[test]
+fn concurrency_api_is_qualified_by_std_modules() {
+    let source = r#"
+        import std.thread;
+        import std.sync;
+
+        func work() -> int { return 42; }
+        let task = thread.spawn(work);
+        thread.sleep(1);
+        let value = task.join();
+        let channel_value = sync.channel<int>();
+        let mutex_value = sync.mutex();
+        let event_value = sync.event();
+    "#;
+    let tokens = Lexer::new(source.to_string())
+        .scan_token()
+        .expect("le lexer doit accepter le script qualifié");
+    let statements = Parser::new(tokens)
+        .parse()
+        .expect("le parser doit accepter le script qualifié");
+    let entry = std::env::current_dir()
+        .expect("répertoire de travail disponible")
+        .join("__kastel_concurrency_api_test.ks");
+    let project_root = entry
+        .parent()
+        .expect("le chemin d'entrée doit avoir un parent")
+        .to_path_buf();
+    let resolver = ModuleResolver::new(project_root);
+    let type_loader = Rc::new(ModuleTypeLoader::new(resolver.clone()));
+    let context = TypeCheckContext::new(entry.clone(), type_loader);
+
+    let mut compiler = Compiler::new();
+    execute_native(&mut compiler);
+    let function = Rc::new(
+        compiler
+            .compile_with_context(&statements, context)
+            .expect("les imports de modules doivent compiler"),
+    );
+    let loader = ModuleLoader::with_resolver(resolver);
+    let mut vm = VirtualMachine::new_with_loader(function, Some(entry), loader);
+    vm.run().expect("les API qualifiées doivent fonctionner");
+    assert_eq!(integer(&vm, "value"), 42);
 }
 
 // ============================================================================

@@ -129,6 +129,38 @@ mod registry_tests {
     use std::collections::{BTreeSet, HashMap};
 
     #[test]
+    fn concurrency_primitives_register_only_internal_runtime_symbols() {
+        let mut globals = HashMap::new();
+        register_natives(&mut globals);
+
+        for public_name in [
+            "channel", "mutex", "semaphore", "wait_group", "barrier", "rwlock", "event",
+            "condvar",
+        ] {
+            assert!(
+                !globals.contains_key(public_name),
+                "la native publique `{public_name}` ne doit pas être globale"
+            );
+        }
+
+        for internal_name in [
+            "__kastel_sync_channel",
+            "__kastel_sync_mutex",
+            "__kastel_sync_semaphore",
+            "__kastel_sync_wait_group",
+            "__kastel_sync_barrier",
+            "__kastel_sync_rwlock",
+            "__kastel_sync_event",
+            "__kastel_sync_condvar",
+        ] {
+            assert!(
+                matches!(globals.get(internal_name), Some(Value::NativeFunction(_))),
+                "point d'entrée natif interne manquant: {internal_name}"
+            );
+        }
+    }
+
+    #[test]
     fn runtime_registration_matches_native_contract_registry() {
         let mut globals = HashMap::new();
         register_natives(&mut globals);

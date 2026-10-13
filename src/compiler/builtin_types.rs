@@ -35,7 +35,7 @@ pub enum NativeCallBehavior {
     Standard,
     /// `Set(a, b, ...)` déduit `Set<T>` à partir des éléments fournis.
     SetConstructor,
-    /// `channel()` et `channel(capacity)` déduisent `Channel<T>`.
+    /// Le constructeur interne de canal déduit `Channel<T>`.
     ChannelConstructor,
     /// `range(...)` retourne toujours le type statique `Range`.
     RangeConstructor,
@@ -97,12 +97,24 @@ pub enum Intrinsic {
 }
 #[allow(dead_code)]
 impl Intrinsic {
+    /// Nom public historique, utilisé dans les diagnostics.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Spawn => "spawn",
             Self::Yield => "yield",
             Self::Sleep => "sleep",
             Self::Select => "select",
+        }
+    }
+
+    /// Symbole interne de compilation. Seul `yield` reste public globalement ;
+    /// les autres intrinsèques sont appelés par les wrappers de `std.thread`.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Spawn => "__kastel_thread_spawn",
+            Self::Yield => "yield",
+            Self::Sleep => "__kastel_thread_sleep",
+            Self::Select => "__kastel_thread_select",
         }
     }
 
@@ -119,6 +131,27 @@ pub struct NativeSpec {
     pub kind: NativeKind,
     pub arity: Arity,
     pub behavior: NativeCallBehavior,
+}
+
+impl NativeSpec {
+    /// Nom lisible à montrer dans les diagnostics ; les clés internes restent
+    /// privées à l'implémentation afin de ne pas devenir l'API globale.
+    pub fn public_name(&self) -> &'static str {
+        match self.name {
+            "__kastel_thread_spawn" => "spawn",
+            "__kastel_thread_sleep" => "sleep",
+            "__kastel_thread_select" => "select",
+            "__kastel_sync_channel" => "channel",
+            "__kastel_sync_mutex" => "mutex",
+            "__kastel_sync_semaphore" => "semaphore",
+            "__kastel_sync_wait_group" => "wait_group",
+            "__kastel_sync_barrier" => "barrier",
+            "__kastel_sync_rwlock" => "rwlock",
+            "__kastel_sync_event" => "event",
+            "__kastel_sync_condvar" => "condvar",
+            _ => self.name,
+        }
+    }
 }
 
 fn function(params: &[Type], return_type: Type) -> Type {
@@ -202,7 +235,7 @@ fn intrinsic(kind: Intrinsic, ty: Type) -> NativeSpec {
     };
 
     NativeSpec {
-        name: kind.name(),
+        name: kind.symbol(),
         ty,
         kind: NativeKind::Intrinsic(kind),
         arity,
@@ -212,7 +245,7 @@ fn intrinsic(kind: Intrinsic, ty: Type) -> NativeSpec {
 
 fn intrinsic_with_arity(kind: Intrinsic, ty: Type, arity: Arity) -> NativeSpec {
     NativeSpec {
-        name: kind.name(),
+        name: kind.symbol(),
         ty,
         kind: NativeKind::Intrinsic(kind),
         arity,
@@ -255,10 +288,10 @@ fn build_specs() -> Vec<NativeSpec> {
         Dynamic,
         Arity::AtLeast(1),
     ));
-    // `channel()` est non borné, `channel(n)` est borné à `n` places : l'arité
-    // est donc une plage, pas `Exact(0)` déduit de la signature sans paramètre.
+    // `sync.channel()` est non borné, `sync.channel(n)` est borné à `n` places :
+    // l'arité est une plage, pas `Exact(0)` déduit de la signature sans paramètre.
     specs.push(runtime_with_behavior(
-        "channel",
+        "__kastel_sync_channel",
         function(
             &[],
             Generic {
@@ -269,23 +302,23 @@ fn build_specs() -> Vec<NativeSpec> {
         Arity::Range { min: 0, max: 1 },
         NativeCallBehavior::ChannelConstructor,
     ));
-    specs.push(runtime("mutex", function(&[], Named("Mutex".into()))));
+    specs.push(runtime("__kastel_sync_mutex", function(&[], Named("Mutex".into()))));
     specs.push(runtime(
-        "semaphore",
+        "__kastel_sync_semaphore",
         function(&[Int], Named("Semaphore".into())),
     ));
     specs.push(runtime(
-        "wait_group",
+        "__kastel_sync_wait_group",
         function(&[], Named("WaitGroup".into())),
     ));
     specs.push(runtime(
-        "barrier",
+        "__kastel_sync_barrier",
         function(&[Int], Named("Barrier".into())),
     ));
-    specs.push(runtime("rwlock", function(&[], Named("RwLock".into()))));
-    specs.push(runtime("event", function(&[], Named("Event".into()))));
+    specs.push(runtime("__kastel_sync_rwlock", function(&[], Named("RwLock".into()))));
+    specs.push(runtime("__kastel_sync_event", function(&[], Named("Event".into()))));
     specs.push(runtime(
-        "condvar",
+        "__kastel_sync_condvar",
         function(&[Named("Mutex".into())], Named("Condvar".into())),
     ));
     specs.push(intrinsic(Intrinsic::Yield, function(&[], None)));
@@ -720,6 +753,16 @@ pub fn all() -> HashMap<String, Type> {
         .collect()
 }
 
+/// Contrats visibles depuis le code utilisateur. Les symboles préfixés par
+/// `__kastel_` sont des points d'entrée privés réservés à la bibliothèque standard.
+pub fn public_all() -> HashMap<String, Type> {
+    registry()
+        .iter()
+        .filter(|spec| !spec.name.starts_with("__kastel_"))
+        .map(|spec| (spec.name.to_string(), spec.ty.clone()))
+        .collect()
+}
+
 /// Retourne le contrat natif complet correspondant au nom donné.
 pub fn spec(name: &str) -> Option<&'static NativeSpec> {
     registry().iter().find(|spec| spec.name == name)
@@ -795,10 +838,40 @@ mod tests {
     fn intrinsic_identity_is_centralized() {
         for intrinsic in Intrinsic::all() {
             assert_eq!(
-                spec(intrinsic.name()).map(|native| native.kind),
+                spec(intrinsic.symbol()).map(|native| native.kind),
                 Some(NativeKind::Intrinsic(intrinsic)),
             );
         }
+    }
+
+    #[test]
+    fn concurrency_primitives_are_not_public_globals() {
+        let types = public_all();
+        for hidden in [
+            "spawn",
+            "sleep",
+            "select",
+            "channel",
+            "mutex",
+            "semaphore",
+            "wait_group",
+            "barrier",
+            "rwlock",
+            "event",
+            "condvar",
+        ] {
+            assert!(
+                !types.contains_key(hidden),
+                "`{hidden}` ne doit pas être une globale native"
+            );
+        }
+        assert!(types.contains_key("yield"), "yield() reste global");
+        assert!(!types.contains_key("__kastel_thread_spawn"));
+        assert!(!types.contains_key("__kastel_sync_channel"));
+
+        let internal_types = all();
+        assert!(internal_types.contains_key("__kastel_thread_spawn"));
+        assert!(internal_types.contains_key("__kastel_sync_channel"));
     }
 
     #[test]
@@ -808,7 +881,7 @@ mod tests {
             Some(NativeCallBehavior::SetConstructor)
         );
         assert_eq!(
-            spec("channel").map(|native| native.behavior),
+            spec("__kastel_sync_channel").map(|native| native.behavior),
             Some(NativeCallBehavior::ChannelConstructor)
         );
         assert_eq!(
@@ -832,9 +905,15 @@ mod tests {
         assert_eq!(arity("println"), Some(Arity::AtLeast(1)));
         assert_eq!(arity("format"), Some(Arity::AtLeast(1)));
         assert_eq!(arity("Set"), Some(Arity::AtLeast(0)));
-        assert_eq!(arity("spawn"), Some(Arity::AtLeast(1)));
-        assert_eq!(arity("select"), Some(Arity::Range { min: 1, max: 2 }));
-        assert_eq!(arity("channel"), Some(Arity::Range { min: 0, max: 1 }));
+        assert_eq!(arity(Intrinsic::Spawn.symbol()), Some(Arity::AtLeast(1)));
+        assert_eq!(
+            arity(Intrinsic::Select.symbol()),
+            Some(Arity::Range { min: 1, max: 2 })
+        );
+        assert_eq!(
+            arity("__kastel_sync_channel"),
+            Some(Arity::Range { min: 0, max: 1 })
+        );
         assert_eq!(arity("process_run"), Some(Arity::Range { min: 2, max: 3 }));
 
         assert!(!Arity::Range { min: 1, max: 3 }.accepts(0));
@@ -864,10 +943,10 @@ mod tests {
         assert!(names.contains("regex_replace"));
         assert!(names.contains("regex_split"));
         assert!(names.contains("regex_escape"));
-        assert!(!names.contains(Intrinsic::Spawn.name()));
-        assert!(!names.contains(Intrinsic::Yield.name()));
-        assert!(!names.contains(Intrinsic::Sleep.name()));
-        assert!(!names.contains(Intrinsic::Select.name()));
+        assert!(!names.contains(Intrinsic::Spawn.symbol()));
+        assert!(!names.contains(Intrinsic::Yield.symbol()));
+        assert!(!names.contains(Intrinsic::Sleep.symbol()));
+        assert!(!names.contains(Intrinsic::Select.symbol()));
     }
 
     #[test]

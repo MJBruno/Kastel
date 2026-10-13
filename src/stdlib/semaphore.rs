@@ -21,5 +21,8 @@ pub fn native_semaphore(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("semaphore".into(), Value::NativeFunction(native_semaphore));
+    globals.insert(
+        "__kastel_sync_semaphore".into(),
+        Value::NativeFunction(native_semaphore),
+    );
 }

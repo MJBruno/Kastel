@@ -22,5 +22,8 @@ pub fn native_barrier(args: &[Value]) -> Result<Value, RuntimeError> {
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("barrier".into(), Value::NativeFunction(native_barrier));
+    globals.insert(
+        "__kastel_sync_barrier".into(),
+        Value::NativeFunction(native_barrier),
+    );
 }

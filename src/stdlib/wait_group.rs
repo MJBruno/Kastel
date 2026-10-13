@@ -16,7 +16,7 @@ pub fn native_wait_group(args: &[Value]) -> Result<Value, RuntimeError> {
 
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert(
-        "wait_group".into(),
+        "__kastel_sync_wait_group".into(),
         Value::NativeFunction(native_wait_group),
     );
 }

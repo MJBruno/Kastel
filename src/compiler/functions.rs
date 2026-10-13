@@ -296,6 +296,17 @@ mod tests {
     use crate::frontend::parser::Parser;
     use crate::runtime::object::Object;
     use crate::runtime::value::Value;
+    use crate::compiler::{module_types::ModuleTypeLoader, type_checker::TypeCheckContext};
+    use crate::module::resolver::ModuleResolver;
+    use std::rc::Rc;
+
+    fn internal_context() -> TypeCheckContext {
+        let project_root = std::env::current_dir().expect("répertoire de travail disponible");
+        let resolver = ModuleResolver::new(project_root);
+        let internal_file = resolver.std_root().join("__kastel_function_test.ks");
+        let loader = Rc::new(ModuleTypeLoader::new(resolver));
+        TypeCheckContext::new(internal_file, loader)
+    }
 
     fn parse(source: &str) -> Vec<crate::frontend::ast::Statement> {
         let tokens = Lexer::new(source.to_string())
@@ -402,13 +413,13 @@ mod tests {
                 yield();
             }
 
-            let task = spawn(worker);
+            let task = __kastel_thread_spawn(worker);
             task.join();
             "#,
         );
 
         let function = Compiler::new()
-            .compile(&statements)
+            .compile_with_context(&statements, internal_context())
             .expect("le compilateur doit compiler le script");
 
         let worker = function
