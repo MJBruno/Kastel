@@ -63,6 +63,22 @@ pub(crate) struct TypeAliasInfo {
     pub(crate) ty: Type,
 }
 
+pub(crate) type ModuleAnalysis = (
+    HashMap<String, Type>,
+    HashMap<String, ClassInfo>,
+    HashMap<String, TypeAliasInfo>,
+);
+
+struct FunctionCheck<'a> {
+    name: &'a str,
+    generic_params: &'a [GenericParam],
+    params: &'a [String],
+    param_types: &'a [Option<TypeExpr>],
+    return_type: Option<&'a TypeExpr>,
+    body: &'a [Statement],
+    is_async: bool,
+}
+
 /// Ce que le vérificateur sait d'un type nominal (classe ou interface) :
 /// interfaces implémentées/étendues, méthodes surchargées, champs typés et
 /// visibilité des membres.
@@ -222,14 +238,7 @@ impl TypeChecker {
     pub(crate) fn analyze_module(
         statements: &[Statement],
         context: TypeCheckContext,
-    ) -> Result<
-        (
-            HashMap<String, Type>,
-            HashMap<String, ClassInfo>,
-            HashMap<String, TypeAliasInfo>,
-        ),
-        CompileError,
-    > {
+    ) -> Result<ModuleAnalysis, CompileError> {
         let mut checker = Self::new_with_context(context);
         checker.collect_top_level(statements)?;
         checker.check_statements(statements)?;
@@ -718,7 +727,10 @@ impl TypeChecker {
                     .collect(),
             ),
 
-            TypeExpr::Function { params, return_type } => Type::Function(FunctionType {
+            TypeExpr::Function {
+                params,
+                return_type,
+            } => Type::Function(FunctionType {
                 generic_params: Vec::new(),
                 is_async: false,
                 generic_constraints: Vec::new(),
@@ -726,9 +738,11 @@ impl TypeChecker {
                     .iter()
                     .map(|param| self.resolve_type_in_environment(param, environment, depth + 1))
                     .collect(),
-                return_type: Box::new(
-                    self.resolve_type_in_environment(return_type, environment, depth + 1),
-                ),
+                return_type: Box::new(self.resolve_type_in_environment(
+                    return_type,
+                    environment,
+                    depth + 1,
+                )),
             }),
         }
     }
@@ -968,9 +982,7 @@ impl TypeChecker {
             return Some(object_type.clone());
         }
 
-        let Some(info) = self.classes.get(&name) else {
-            return None;
-        };
+        let info = self.classes.get(&name)?;
 
         let substitutions = info
             .generic_params
@@ -1186,9 +1198,7 @@ impl TypeChecker {
                 .get(parameter)
                 .into_iter()
                 .flat_map(|constraints| constraints.iter())
-                .filter_map(|constraint| match constraint {
-                    GenericConstraint::Interface(interface) => Some(interface.as_ref()),
-                })
+                .map(|GenericConstraint::Interface(interface)| interface.as_ref())
                 .flat_map(|interface| self.interface_requirements(interface))
                 .filter(|(name, _)| name == method_name)
                 .map(|(_, signature)| Self::substitute_self_in_function(&signature, operand_type))
@@ -1257,9 +1267,7 @@ impl TypeChecker {
                 .map(|constraints| {
                     constraints
                         .iter()
-                        .filter_map(|constraint| match constraint {
-                            GenericConstraint::Interface(interface) => Some(interface.as_ref()),
-                        })
+                        .map(|GenericConstraint::Interface(interface)| interface.as_ref())
                         .flat_map(|interface| self.find_methods_for_type(interface, method_name))
                         .collect()
                 })
@@ -1468,7 +1476,10 @@ impl TypeChecker {
                 }
                 Ok(())
             }
-            TypeExpr::Function { params, return_type } => {
+            TypeExpr::Function {
+                params,
+                return_type,
+            } => {
                 for parameter in params {
                     self.validate_alias_constraints_in_type_expr(
                         parameter,
@@ -3434,15 +3445,15 @@ impl TypeChecker {
                 return_type,
                 body,
                 is_async,
-            } => self.check_function(
+            } => self.check_function(FunctionCheck {
                 name,
                 generic_params,
                 params,
                 param_types,
-                return_type.as_ref(),
+                return_type: return_type.as_ref(),
                 body,
-                *is_async,
-            ),
+                is_async: *is_async,
+            }),
 
             Statement::Return { value } => {
                 let actual = value
@@ -3864,16 +3875,16 @@ impl TypeChecker {
         }
     }
 
-    fn check_function(
-        &mut self,
-        name: &str,
-        generic_params: &[GenericParam],
-        params: &[String],
-        param_types: &[Option<TypeExpr>],
-        return_type: Option<&TypeExpr>,
-        body: &[Statement],
-        is_async: bool,
-    ) -> Result<(), CompileError> {
+    fn check_function(&mut self, function: FunctionCheck<'_>) -> Result<(), CompileError> {
+        let FunctionCheck {
+            name,
+            generic_params,
+            params,
+            param_types,
+            return_type,
+            body,
+            is_async,
+        } = function;
         let previous_return = self.current_return_type.take();
         let previous_returns = std::mem::take(&mut self.return_types);
         let previous_generics = std::mem::replace(
@@ -5841,6 +5852,15 @@ impl TypeChecker {
             )?));
         }
 
+        if let Some(member_type) = object_type.bytes_member_type(member_name) {
+            return Ok(Some(self.resolve_member_type_callable(
+                &member_type,
+                generic_args,
+                arguments,
+                member_name,
+            )?));
+        }
+
         // Array, Dict, Tuple, String, Range : méthodes standard.
         if let Some(replacement) = object_type.renamed_member(member_name) {
             return Err(CompileError::RenamedMember {
@@ -6529,11 +6549,7 @@ impl TypeChecker {
                 });
             }
 
-            for (parameter, argument) in signature
-                .generic_params
-                .iter()
-                .zip(generic_args.iter())
-            {
+            for (parameter, argument) in signature.generic_params.iter().zip(generic_args.iter()) {
                 substitutions.insert(parameter.clone(), self.resolve_type(argument));
             }
         } else if signature.generic_params.is_empty() && !generic_args.is_empty() {
@@ -6575,9 +6591,7 @@ impl TypeChecker {
 
         // Maintenant que les arguments non-callback ont produit leurs
         // substitutions, chaque callback reçoit sa signature concrète.
-        for (index, (argument, expected)) in
-            arguments.iter().zip(&signature.params).enumerate()
-        {
+        for (index, (argument, expected)) in arguments.iter().zip(&signature.params).enumerate() {
             let Expression::Function { params, body } = argument else {
                 continue;
             };
@@ -6589,11 +6603,8 @@ impl TypeChecker {
 
             let contextual_signature =
                 Self::substitute_function_signature(expected_function, &substitutions);
-            let actual = self.check_function_expression_with_expected(
-                params,
-                body,
-                &contextual_signature,
-            )?;
+            let actual =
+                self.check_function_expression_with_expected(params, body, &contextual_signature)?;
 
             if generic_args.is_empty() && !signature.generic_params.is_empty() {
                 Self::infer_generic_bindings(
@@ -7688,7 +7699,7 @@ fn binary_symbol(operator: &BinaryOp) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frontend::{lexer::lexer::Lexer, parser::Parser};
+    use crate::frontend::{lexer::Lexer, parser::Parser};
 
     fn check(source: &str) -> Result<(), CompileError> {
         let tokens = Lexer::new(source.to_string()).scan_token().unwrap();

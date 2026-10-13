@@ -11,10 +11,7 @@
 
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::object::Object,
-    runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value};
 
 fn expect_args(args: &[Value], expected: usize) -> Result<(), RuntimeError> {
     if args.len() != expected {
@@ -33,18 +30,17 @@ fn try_reserve_vec<T>(
     additional: usize,
     operation: &str,
 ) -> Result<(), RuntimeError> {
-    values.try_reserve(additional).map_err(|_| {
-        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
-    })
+    values
+        .try_reserve(additional)
+        .map_err(|_| RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}")))
 }
 
 /// Copie des valeurs avec une réservation préalable afin de convertir les
 /// erreurs de capacité/allocation récupérables en erreurs Kastel.
 fn try_copy_values(values: &[Value], operation: &str) -> Result<Vec<Value>, RuntimeError> {
     let mut copy = Vec::new();
-    copy.try_reserve_exact(values.len()).map_err(|_| {
-        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
-    })?;
+    copy.try_reserve_exact(values.len())
+        .map_err(|_| RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}")))?;
     copy.extend_from_slice(values);
     Ok(copy)
 }
@@ -54,12 +50,10 @@ fn try_copy_values(values: &[Value], operation: &str) -> Result<Vec<Value>, Runt
 fn elements_of(value: &Value) -> Result<Vec<Value>, RuntimeError> {
     match value {
         Value::Object(handle) => match &*handle.borrow() {
-            Object::Array(elements) | Object::Tuple(elements) => {
+            Object::List(elements) | Object::Tuple(elements) => {
                 try_copy_values(elements, "copie des éléments de collection")
             }
-            Object::Set(elements) => {
-                try_copy_values(elements, "copie des éléments de Set")
-            }
+            Object::Set(elements) => try_copy_values(elements, "copie des éléments de Set"),
 
             _ => Err(RuntimeError::TypeError),
         },
@@ -208,15 +202,13 @@ pub fn native_symmetric_difference(args: &[Value]) -> Result<Value, RuntimeError
     let left = args[0].set_elements()?;
     let right = elements_of(&args[1])?;
     let maximum_len = left.len().checked_add(right.len()).ok_or_else(|| {
-        RuntimeError::FormatError("capacité trop grande pour Set.symmetric_difference()".to_string())
+        RuntimeError::FormatError(
+            "capacité trop grande pour Set.symmetric_difference()".to_string(),
+        )
     })?;
 
     let mut elements = Vec::new();
-    try_reserve_vec(
-        &mut elements,
-        maximum_len,
-        "Set.symmetric_difference()",
-    )?;
+    try_reserve_vec(&mut elements, maximum_len, "Set.symmetric_difference()")?;
 
     for element in &left {
         if !contains(&right, element) {
@@ -328,7 +320,7 @@ mod tests {
     }
 
     fn size(set: &Value) -> i64 {
-        match native_size(&[set.clone()]).unwrap() {
+        match native_size(std::slice::from_ref(set)).unwrap() {
             Value::Integer(size) => size,
             other => panic!("size() doit renvoyer un entier, reçu {other:?}"),
         }
@@ -432,7 +424,7 @@ mod tests {
         assert!(has(&a, 4));
 
         // `a.copy()` : nouvel objet.
-        let copy = native_copy(&[a.clone()]).unwrap();
+        let copy = native_copy(std::slice::from_ref(&a)).unwrap();
         copy.set_add(Value::Integer(99)).unwrap();
         assert!(!has(&a, 99));
         assert!(has(&copy, 99));

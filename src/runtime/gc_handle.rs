@@ -32,6 +32,12 @@ impl<T> Gc<T> {
         self.0.borrow()
     }
 
+    /// Emprunt immuable non paniquant. Le GC l'utilise pour différer une
+    /// collecte lorsqu'un objet est déjà emprunté par le runtime.
+    pub(crate) fn try_borrow(&self) -> Result<Ref<'_, T>, std::cell::BorrowError> {
+        self.0.try_borrow()
+    }
+
     pub fn borrow_mut(&self) -> RefMut<'_, T> {
         self.0.borrow_mut()
     }

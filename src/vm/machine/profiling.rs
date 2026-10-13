@@ -31,7 +31,7 @@ impl VirtualMachine {
             })
             .collect::<Vec<_>>();
 
-        entries.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.1));
 
         let total: u64 = entries.iter().map(|entry| entry.1).sum();
 

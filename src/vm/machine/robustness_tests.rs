@@ -14,7 +14,7 @@ use crate::{
         compiler::Compiler, module_types::ModuleTypeLoader, type_checker::TypeCheckContext,
     },
     error::runtime_error::RuntimeError,
-    frontend::{lexer::lexer::Lexer, parser::Parser},
+    frontend::{lexer::Lexer, parser::Parser},
     module::{module::ModuleLoader, resolver::ModuleResolver},
     runtime::{gc, value::Value},
     stdlib::execute_native,
@@ -43,6 +43,37 @@ fn run_script(source: &str) -> (VirtualMachine, Result<(), RuntimeError>) {
     let result = vm.run().map(|_| ());
 
     (vm, result)
+}
+
+#[test]
+fn string_to_bytes_to_utf8_roundtrips_unicode_with_static_types() {
+    let (vm, result) = run_script(
+        r#"
+let original: str = "Kastel café 😀";
+let bytes: Bytes = original.to_bytes();
+let roundtrip: str = bytes.to_utf8();
+let exact = original == roundtrip;
+let bytes_count = bytes.size();
+let first_byte = bytes[0];
+let inbound_octets: List<int> = [195, 169];
+let inbound_text: str = inbound_octets.to_bytes().to_utf8();
+let inbound_roundtrip = inbound_text == "é";
+let bytes_kind = type(bytes);
+"#,
+    );
+    assert!(result.is_ok(), "conversion UTF-8: {result:?}");
+    assert!(boolean(global(&vm, "exact")));
+    assert_eq!(
+        integer(global(&vm, "bytes_count")),
+        "Kastel café 😀".len() as i64
+    );
+    assert_eq!(integer(global(&vm, "first_byte")), b'K' as i64);
+    assert_eq!(global(&vm, "bytes").type_name(), "Bytes");
+    assert!(boolean(global(&vm, "inbound_roundtrip")));
+    assert_eq!(
+        global(&vm, "bytes_kind").as_string_value().as_deref(),
+        Some("Bytes")
+    );
 }
 
 fn compile_script(source: &str) -> Result<(), crate::error::compile_error::CompileError> {
@@ -1485,4 +1516,28 @@ let ok = values.size() == 2
 
     result.unwrap();
     assert!(matches!(global(&vm, "ok"), Value::Boolean(true)));
+}
+
+#[test]
+fn conditional_branch_locals_do_not_corrupt_string_iteration_stack() {
+    let (vm, result) = run_script(
+        r#"
+func count_characters(value: str) -> int {
+    let output = [];
+    for c in value {
+        if c == "\n" {
+            output.add(10);
+        } else {
+            let index = "abc".index_of(c);
+            output.add(index < 0 ? 63 : index);
+        }
+    }
+    return output.size();
+}
+let character_count = count_characters("a\nb");
+"#,
+    );
+
+    result.expect("la variable locale d'une branche ne doit pas déséquilibrer la pile");
+    assert_eq!(integer(global(&vm, "character_count")), 3);
 }

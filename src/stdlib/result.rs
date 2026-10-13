@@ -1,8 +1,6 @@
 //! Runtime support for `Result<T, E>`.
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 use std::collections::HashMap;
 
 pub fn native_ok(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -29,4 +27,3 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("Ok".into(), Value::NativeFunction(native_ok));
     globals.insert("Err".into(), Value::NativeFunction(native_err));
 }
-

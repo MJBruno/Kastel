@@ -1,9 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::object::Object,
-    runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value};
 
 fn expect_index(value: &Value) -> Result<usize, RuntimeError> {
     match value {
@@ -203,4 +200,3 @@ pub fn dispatch_method(name: &str, args: &[Value]) -> Result<Option<Value>, Runt
 pub fn register(globals: &mut HashMap<String, Value>) {
     let _ = globals;
 }
-

@@ -28,7 +28,7 @@ use crate::{
     },
     error::kastel_error::KastelError,
     error::runtime_error::RuntimeError,
-    frontend::{lexer::lexer::Lexer, parser::Parser},
+    frontend::{lexer::Lexer, parser::Parser},
     module::{module::ModuleLoader, resolver::ModuleResolver},
     runtime::value::Value,
     stdlib::execute_native,

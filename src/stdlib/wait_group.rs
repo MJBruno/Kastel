@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 /// Construit un compteur coopératif de tâches.
 pub fn native_wait_group(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -22,4 +20,3 @@ pub fn register(globals: &mut HashMap<String, Value>) {
         Value::NativeFunction(native_wait_group),
     );
 }
-

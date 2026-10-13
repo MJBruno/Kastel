@@ -31,13 +31,7 @@ pub struct FileState {
 }
 
 impl FileState {
-    pub fn new(
-        path: PathBuf,
-        file: File,
-        readable: bool,
-        writable: bool,
-        append: bool,
-    ) -> Self {
+    pub fn new(path: PathBuf, file: File, readable: bool, writable: bool, append: bool) -> Self {
         Self {
             id: next_file_id(),
             file: Some(file),
@@ -62,9 +56,10 @@ impl FileState {
     }
 
     pub fn try_clone(&self) -> io::Result<Self> {
-        let file = self.file.as_ref().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::NotConnected, "file handle is closed")
-        })?;
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "file handle is closed"))?;
         let cloned = file.try_clone()?;
         Ok(Self::new(
             self.path.clone(),

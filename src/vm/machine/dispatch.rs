@@ -274,7 +274,7 @@ impl VirtualMachine {
                     let object = handle.borrow();
 
                     match &*object {
-                        Object::Array(_) => {
+                        Object::List(_) => {
                             drop(object);
                             self.op_get_array_index()?;
                         }
@@ -292,6 +292,11 @@ impl VirtualMachine {
                         Object::String(_) => {
                             drop(object);
                             self.op_get_string_index()?;
+                        }
+
+                        Object::Bytes(_) => {
+                            drop(object);
+                            self.op_get_bytes_index()?;
                         }
 
                         _ => {
@@ -312,7 +317,7 @@ impl VirtualMachine {
                     let object = handle.borrow();
 
                     match &*object {
-                        Object::Array(_) => {
+                        Object::List(_) => {
                             drop(object);
                             self.op_set_array_index()?;
                         }
@@ -328,6 +333,10 @@ impl VirtualMachine {
 
                         Object::String(_) => {
                             return Err(RuntimeError::ImmutableValue("string"));
+                        }
+
+                        Object::Bytes(_) => {
+                            return Err(RuntimeError::ImmutableValue("Bytes"));
                         }
 
                         _ => {

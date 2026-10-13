@@ -15,8 +15,8 @@
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ fn expect_string(value: &Value) -> Result<String, RuntimeError> {
 fn expect_string_array(value: &Value) -> Result<Vec<String>, RuntimeError> {
     match value {
         Value::Object(handle) => match &*handle.borrow() {
-            crate::runtime::object::Object::Array(items) => {
+            crate::runtime::object::Object::List(items) => {
                 items.iter().map(expect_string).collect()
             }
             crate::runtime::object::Object::Tuple(items) => {
@@ -80,10 +80,7 @@ fn capture_bounded<R: Read>(
         let keep = count.min(remaining);
         if keep > 0 {
             output.try_reserve_exact(keep).map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::Other,
-                    format!("cannot reserve process output buffer: {error}"),
-                )
+                io::Error::other(format!("cannot reserve process output buffer: {error}"))
             })?;
             output.extend_from_slice(&chunk[..keep]);
         }
@@ -100,13 +97,15 @@ fn spawn_output_reader<R: Read + Send + 'static>(
     failed: Arc<AtomicBool>,
     name: &'static str,
 ) -> io::Result<JoinHandle<io::Result<Vec<u8>>>> {
-    thread::Builder::new().name(name.to_string()).spawn(move || {
-        let result = capture_bounded(reader, MAX_PROCESS_STREAM_OUTPUT_SIZE, &exceeded);
-        if result.is_err() {
-            failed.store(true, Ordering::Release);
-        }
-        result
-    })
+    thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            let result = capture_bounded(reader, MAX_PROCESS_STREAM_OUTPUT_SIZE, &exceeded);
+            if result.is_err() {
+                failed.store(true, Ordering::Release);
+            }
+            result
+        })
 }
 
 fn wait_after_termination(child: &mut Child) {
@@ -124,10 +123,7 @@ fn join_output_reader(
         .map_err(|_| {
             process_error(
                 program,
-                io::Error::new(
-                    io::ErrorKind::Other,
-                    format!("{stream} reader thread panicked"),
-                ),
+                io::Error::other(format!("{stream} reader thread panicked")),
             )
         })?
         .map_err(|error| process_error(program, error))
@@ -188,7 +184,7 @@ pub fn native_process_run(args: &[Value]) -> Result<Value, RuntimeError> {
             wait_after_termination(&mut child);
             return Err(process_error(
                 &program,
-                io::Error::new(io::ErrorKind::Other, "stdout pipe was not available"),
+                io::Error::other("stdout pipe was not available"),
             ));
         }
     };
@@ -198,7 +194,7 @@ pub fn native_process_run(args: &[Value]) -> Result<Value, RuntimeError> {
             wait_after_termination(&mut child);
             return Err(process_error(
                 &program,
-                io::Error::new(io::ErrorKind::Other, "stderr pipe was not available"),
+                io::Error::other("stderr pipe was not available"),
             ));
         }
     };
@@ -307,10 +303,7 @@ pub fn native_process_run(args: &[Value]) -> Result<Value, RuntimeError> {
         ("stdout".to_string(), Value::new_string(stdout)),
         ("stderr".to_string(), Value::new_string(stderr)),
         ("code".to_string(), Value::Integer(code)),
-        (
-            "success".to_string(),
-            Value::Boolean(status.success()),
-        ),
+        ("success".to_string(), Value::Boolean(status.success())),
     ]))
 }
 
@@ -321,8 +314,6 @@ fn register_one(globals: &mut HashMap<String, Value>, name: &str, function: supe
 pub fn register(globals: &mut HashMap<String, Value>) {
     register_one(globals, "process_run", native_process_run);
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -357,7 +348,10 @@ mod tests {
 
     #[test]
     fn process_run_rejects_invalid_shapes_before_launching() {
-        assert!(matches!(native_process_run(&[]), Err(RuntimeError::WrongArgumentCount { .. })));
+        assert!(matches!(
+            native_process_run(&[]),
+            Err(RuntimeError::WrongArgumentCount { .. })
+        ));
         assert!(matches!(
             native_process_run(&[string("echo")]),
             Err(RuntimeError::WrongArgumentCount { .. })
@@ -383,7 +377,11 @@ mod tests {
             Err(RuntimeError::ModuleError(message)) if message.contains("between 1 and 300000")
         ));
         assert!(matches!(
-            native_process_run(&[string("unused"), strings(&[]), Value::new_string("slow".to_string())]),
+            native_process_run(&[
+                string("unused"),
+                strings(&[]),
+                Value::new_string("slow".to_string())
+            ]),
             Err(RuntimeError::TypeError)
         ));
     }
@@ -392,15 +390,15 @@ mod tests {
     #[test]
     fn process_run_terminates_direct_child_when_timeout_expires() {
         let started = Instant::now();
-        let result = native_process_run(&[
-            string("/bin/sleep"),
-            strings(&["5"]),
-            Value::Integer(100),
-        ]);
+        let result =
+            native_process_run(&[string("/bin/sleep"), strings(&["5"]), Value::Integer(100)]);
         let elapsed = started.elapsed();
         let error = result.expect_err("sleep must exceed the requested timeout");
         assert!(format!("{error}").contains("exceeded its timeout"));
-        assert!(elapsed < Duration::from_secs(3), "timeout took too long: {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "timeout took too long: {elapsed:?}"
+        );
     }
 
     #[cfg(windows)]
@@ -421,7 +419,10 @@ mod tests {
         let elapsed = started.elapsed();
         let error = result.expect_err("Start-Sleep must exceed the requested timeout");
         assert!(format!("{error}").contains("exceeded its timeout"));
-        assert!(elapsed < Duration::from_secs(3), "timeout took too long: {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "timeout took too long: {elapsed:?}"
+        );
     }
 
     #[test]

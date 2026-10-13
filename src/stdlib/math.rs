@@ -4,9 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static RNG_STATE: AtomicU64 = AtomicU64::new(0);
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 fn expect_number(value: &Value) -> Result<f64, RuntimeError> {
     match value {
@@ -519,4 +517,3 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     register_one(globals, "wrapping_mul", native_wrapping_mul);
     register_one(globals, "idiv", native_idiv);
 }
-

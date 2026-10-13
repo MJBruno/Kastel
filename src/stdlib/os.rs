@@ -10,9 +10,7 @@
 
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 pub fn native_os_name(args: &[Value]) -> Result<Value, RuntimeError> {
     if !args.is_empty() {
@@ -85,4 +83,3 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     register_one(globals, "args", native_args);
     register_one(globals, "exit", native_exit);
 }
-

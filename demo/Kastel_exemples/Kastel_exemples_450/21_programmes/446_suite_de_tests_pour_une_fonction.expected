@@ -1,5 +1,0 @@
-  ok   palindromes
-  ok   inverse
-  FAIL faux - doit echouer (attendu ab, obtenu ba)
-2 passed, 1 failed
-succes global : false

@@ -18,7 +18,7 @@ use crate::{
         compiler::Compiler, module_types::ModuleTypeLoader, type_checker::TypeCheckContext,
     },
     error::runtime_error::RuntimeError,
-    frontend::{lexer::lexer::Lexer, parser::Parser},
+    frontend::{lexer::Lexer, parser::Parser},
     module::{module::ModuleLoader, resolver::ModuleResolver},
     runtime::value::Value,
     stdlib::execute_native,
@@ -486,11 +486,26 @@ for (number, name) in pairs {
     }
 
     #[test]
-    fn string_size_counts_unicode_chars_not_bytes() {
-        // "café" : 4 caractères Unicode, 5 octets en UTF-8 (é = 2 octets).
-        let (vm, result) = run_script(r#"let n = "café".size();"#);
+    fn string_size_counts_unicode_scalar_values_not_bytes_or_graphemes() {
+        // `size()` compte les valeurs scalaires Unicode, pas les octets UTF-8
+        // ni les graphèmes : la séquence décomposée e + accent compte pour 2.
+        let (vm, result) = run_script(
+            r#"
+            let ascii = "Kastel".size();
+            let composed = "é".size();
+            let decomposed = "é".size();
+            let emoji = "😀".size();
+            let emoji_bytes = "😀".byte_size();
+            let cafe = "café".size();
+            "#,
+        );
         assert!(result.is_ok());
-        assert_eq!(integer(global(&vm, "n")), 4);
+        assert_eq!(integer(global(&vm, "ascii")), 6);
+        assert_eq!(integer(global(&vm, "composed")), 1);
+        assert_eq!(integer(global(&vm, "decomposed")), 2);
+        assert_eq!(integer(global(&vm, "emoji")), 1);
+        assert_eq!(integer(global(&vm, "emoji_bytes")), 4);
+        assert_eq!(integer(global(&vm, "cafe")), 4);
     }
 
     #[test]
@@ -504,7 +519,7 @@ for (number, name) in pairs {
             let bytes = s.byte_size();
             let last_accent_byte = s.byte_at(4);
             let cloned = s.copy();
-            "#
+            "#,
         );
         assert!(result.is_ok());
         assert_eq!(global(&vm, "first").to_string(), "c");

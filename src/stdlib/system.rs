@@ -2,10 +2,7 @@ use std::collections::HashMap;
 use std::env;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::object::Object,
-    runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value};
 
 fn parse_number(value: &Value) -> Result<f64, RuntimeError> {
     match value {
@@ -113,7 +110,8 @@ pub fn native_type(args: &[Value]) -> Result<Value, RuntimeError> {
 
         Value::Object(handle) => match &*handle.borrow() {
             Object::String(_) => "string".to_string(),
-            Object::Array(_) => "list".to_string(),
+            Object::Bytes(_) => "Bytes".to_string(),
+            Object::List(_) => "list".to_string(),
             Object::Option(_) => "Option".to_string(),
             Object::Result { .. } => "Result".to_string(),
             Object::Error { .. } => "Err".to_string(),
@@ -233,8 +231,6 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("env".to_string(), Value::NativeFunction(native_env));
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,7 +255,10 @@ mod tests {
     #[test]
     fn cwd_matches_the_host_current_directory() {
         let value = native_cwd(&[]).unwrap();
-        let expected = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+        let expected = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
 
         assert_eq!(value, Value::new_string(expected));
     }
@@ -272,9 +271,21 @@ mod tests {
 
     #[test]
     fn system_natives_enforce_argument_contracts() {
-        assert!(matches!(native_clock(&[Value::None]), Err(RuntimeError::WrongArgumentCount { .. })));
-        assert!(matches!(native_cwd(&[Value::None]), Err(RuntimeError::WrongArgumentCount { .. })));
-        assert!(matches!(native_env(&[]), Err(RuntimeError::WrongArgumentCount { .. })));
-        assert!(matches!(native_env(&[Value::Integer(1)]), Err(RuntimeError::TypeError)));
+        assert!(matches!(
+            native_clock(&[Value::None]),
+            Err(RuntimeError::WrongArgumentCount { .. })
+        ));
+        assert!(matches!(
+            native_cwd(&[Value::None]),
+            Err(RuntimeError::WrongArgumentCount { .. })
+        ));
+        assert!(matches!(
+            native_env(&[]),
+            Err(RuntimeError::WrongArgumentCount { .. })
+        ));
+        assert!(matches!(
+            native_env(&[Value::Integer(1)]),
+            Err(RuntimeError::TypeError)
+        ));
     }
 }

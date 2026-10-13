@@ -16,6 +16,8 @@
 //       Err(message) => { println(message); }
 //   }
 
+import std.fs;
+
 // Découpe `text` en List<List<str>>. `delimiter` : un seul caractère.
 export func parse(text: str, delimiter: str) -> Result<List<List<str>>, str> {
     if delimiter.size() != 1 {
@@ -168,21 +170,18 @@ export func stringify(rows: List<List<dynamic>>, delimiter: str) -> Result<str, 
 }
 
 export func read_file(path: str, delimiter: str) -> Result<List<List<str>>, str> {
-    try {
-        return parse(file_read(path), delimiter);
-    } catch (error) {
-        return Err(error);
+    match fs.read_text(path) {
+        Ok(text) => { return parse(text, delimiter); }
+        Err(error) => { return Err(error); }
     }
 }
 
 export func write_file(path: str, rows: List<List<dynamic>>, delimiter: str) -> Result<bool, str> {
     match stringify(rows, delimiter) {
         Ok(text) => {
-            try {
-                file_write(path, text);
-                return Ok(true);
-            } catch (error) {
-                return Err(error);
+            match fs.write_text(path, text) {
+                Ok(_) => { return Ok(true); }
+                Err(error) => { return Err(error); }
             }
         }
         Err(error) => {

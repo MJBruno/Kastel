@@ -155,9 +155,7 @@ fn generic_function(params: &[Type], return_type: Type, generic_params: &[&str])
 fn runtime(name: &'static str, ty: Type) -> NativeSpec {
     let arity = match &ty {
         Type::Function(signature) => Arity::Exact(signature.params.len()),
-        _ => panic!(
-            "la native `{name}` doit fournir une arité explicite via runtime_with_arity"
-        ),
+        _ => panic!("la native `{name}` doit fournir une arité explicite via runtime_with_arity"),
     };
 
     NativeSpec {
@@ -229,13 +227,17 @@ fn intrinsic_with_arity(kind: Intrinsic, ty: Type, arity: Arity) -> NativeSpec {
 fn build_specs() -> Vec<NativeSpec> {
     use Type::*;
 
-    let mut specs = Vec::new();
+    let mut specs = Vec::with_capacity(192);
 
     // I/O. Les types d'arguments restent dynamiques, mais l'arité fait partie
     // du contrat statique et est contrôlée avant l'exécution.
     specs.push(runtime_with_arity("print", Dynamic, Arity::AtLeast(1)));
     specs.push(runtime_with_arity("println", Dynamic, Arity::AtLeast(1)));
-    specs.push(runtime_with_arity("input", Dynamic, Arity::Range { min: 0, max: 1 }));
+    specs.push(runtime_with_arity(
+        "input",
+        Dynamic,
+        Arity::Range { min: 0, max: 1 },
+    ));
 
     // `Set(a, b, c)` : arité variable. Le TypeChecker déduit le type
     // `Set<T>` du résultat à partir des arguments.
@@ -248,7 +250,11 @@ fn build_specs() -> Vec<NativeSpec> {
 
     // Concurrence. Ces quatre symboles sont des intrinsèques du VM et ne sont
     // donc pas enregistrés comme NativeFunction dans les globals runtime.
-    specs.push(intrinsic_with_arity(Intrinsic::Spawn, Dynamic, Arity::AtLeast(1)));
+    specs.push(intrinsic_with_arity(
+        Intrinsic::Spawn,
+        Dynamic,
+        Arity::AtLeast(1),
+    ));
     // `channel()` est non borné, `channel(n)` est borné à `n` places : l'arité
     // est donc une plage, pas `Exact(0)` déduit de la signature sans paramètre.
     specs.push(runtime_with_behavior(
@@ -396,49 +402,71 @@ fn build_specs() -> Vec<NativeSpec> {
         ("start".into(), Int),
         ("end".into(), Int),
         ("text".into(), Str),
-        ("groups".into(), Array(Box::new(Generic {
-            name: "Option".into(),
-            arguments: vec![Str],
-        }))),
+        (
+            "groups".into(),
+            Array(Box::new(Generic {
+                name: "Option".into(),
+                arguments: vec![Str],
+            })),
+        ),
     ]);
-    specs.push(runtime("regex_is_match", binary(Str, Str, Generic {
-        name: "Result".into(),
-        arguments: vec![Bool, Str],
-    })));
-    specs.push(runtime("regex_find", function(
-        &[Str, Str],
-        Generic {
-            name: "Result".into(),
-            arguments: vec![
-                Generic {
-                    name: "Option".into(),
-                    arguments: vec![regex_match.clone()],
-                },
-                Str,
-            ],
-        },
-    )));
-    specs.push(runtime("regex_find_all", function(
-        &[Str, Str],
-        Generic {
-            name: "Result".into(),
-            arguments: vec![Array(Box::new(regex_match.clone())), Str],
-        },
-    )));
-    specs.push(runtime("regex_replace", function(
-        &[Str, Str, Str],
-        Generic {
-            name: "Result".into(),
-            arguments: vec![Str, Str],
-        },
-    )));
-    specs.push(runtime("regex_split", function(
-        &[Str, Str],
-        Generic {
-            name: "Result".into(),
-            arguments: vec![Array(Box::new(Str)), Str],
-        },
-    )));
+    specs.push(runtime(
+        "regex_is_match",
+        binary(
+            Str,
+            Str,
+            Generic {
+                name: "Result".into(),
+                arguments: vec![Bool, Str],
+            },
+        ),
+    ));
+    specs.push(runtime(
+        "regex_find",
+        function(
+            &[Str, Str],
+            Generic {
+                name: "Result".into(),
+                arguments: vec![
+                    Generic {
+                        name: "Option".into(),
+                        arguments: vec![regex_match.clone()],
+                    },
+                    Str,
+                ],
+            },
+        ),
+    ));
+    specs.push(runtime(
+        "regex_find_all",
+        function(
+            &[Str, Str],
+            Generic {
+                name: "Result".into(),
+                arguments: vec![Array(Box::new(regex_match.clone())), Str],
+            },
+        ),
+    ));
+    specs.push(runtime(
+        "regex_replace",
+        function(
+            &[Str, Str, Str],
+            Generic {
+                name: "Result".into(),
+                arguments: vec![Str, Str],
+            },
+        ),
+    ));
+    specs.push(runtime(
+        "regex_split",
+        function(
+            &[Str, Str],
+            Generic {
+                name: "Result".into(),
+                arguments: vec![Array(Box::new(Str)), Str],
+            },
+        ),
+    ));
     specs.push(runtime("regex_escape", unary(Str, Str)));
 
     // HTTP/1.1 client. `headers` est un Dict<str,str> et `body` accepte
@@ -453,7 +481,10 @@ fn build_specs() -> Vec<NativeSpec> {
     specs.push(runtime("http_get", unary(Str, http_response.clone())));
     specs.push(runtime(
         "http_request",
-        function(&[Str, Str, Dict(Box::new(Str), Box::new(Str)), Dynamic], http_response),
+        function(
+            &[Str, Str, Dict(Box::new(Str), Box::new(Str)), Dynamic],
+            http_response,
+        ),
     ));
 
     // Fichiers.
@@ -461,7 +492,10 @@ fn build_specs() -> Vec<NativeSpec> {
     specs.push(runtime("file_read_lines", unary(Str, Array(Box::new(Str)))));
     specs.push(runtime("file_read_bytes", unary(Str, Array(Box::new(Int)))));
     specs.push(runtime("file_write", function(&[Str, Str], None)));
-    specs.push(runtime("file_write_bytes", function(&[Str, Array(Box::new(Int))], None)));
+    specs.push(runtime(
+        "file_write_bytes",
+        function(&[Str, Array(Box::new(Int))], None),
+    ));
     specs.push(runtime("file_append", function(&[Str, Str], None)));
     specs.push(runtime("file_exists", unary(Str, Bool)));
     specs.push(runtime("file_delete", unary(Str, None)));
@@ -491,18 +525,30 @@ fn build_specs() -> Vec<NativeSpec> {
     // Handles persistants et flux tamponnés pour std.io.
     specs.push(runtime("io_file_open", unary(Str, Named("File".into()))));
     specs.push(runtime("io_file_create", unary(Str, Named("File".into()))));
-    specs.push(runtime("io_open_options", function(&[], Named("OpenOptions".into()))));
-    specs.push(runtime("io_buf_reader", unary(Str, Named("BufReader".into()))));
+    specs.push(runtime(
+        "io_open_options",
+        function(&[], Named("OpenOptions".into())),
+    ));
+    specs.push(runtime(
+        "io_buf_reader",
+        unary(Str, Named("BufReader".into())),
+    ));
     specs.push(runtime(
         "io_buf_reader_with_capacity",
         function(&[Str, Int], Named("BufReader".into())),
     ));
-    specs.push(runtime("io_buf_writer", unary(Str, Named("BufWriter".into()))));
+    specs.push(runtime(
+        "io_buf_writer",
+        unary(Str, Named("BufWriter".into())),
+    ));
     specs.push(runtime(
         "io_buf_writer_with_capacity",
         function(&[Str, Int], Named("BufWriter".into())),
     ));
-    specs.push(runtime("io_buf_writer_append", unary(Str, Named("BufWriter".into()))));
+    specs.push(runtime(
+        "io_buf_writer_append",
+        unary(Str, Named("BufWriter".into())),
+    ));
     specs.push(runtime(
         "io_buf_writer_append_with_capacity",
         function(&[Str, Int], Named("BufWriter".into())),
@@ -542,16 +588,40 @@ fn build_specs() -> Vec<NativeSpec> {
     // sockets de lecture sont non bloquants : `None` signifie qu'aucune donnée
     // n'est disponible immédiatement.
     specs.push(runtime("ip_parse", unary(Str, Named("IpAddr".into()))));
-    specs.push(runtime("ipv4", function(&[Int, Int, Int, Int], Named("Ipv4Addr".into()))));
-    specs.push(runtime("ipv4_from_bits", unary(Int, Named("Ipv4Addr".into()))));
-    specs.push(runtime("ipv4_localhost", function(&[], Named("Ipv4Addr".into()))));
-    specs.push(runtime("ipv4_unspecified", function(&[], Named("Ipv4Addr".into()))));
-    specs.push(runtime("ipv4_broadcast", function(&[], Named("Ipv4Addr".into()))));
-    specs.push(runtime("ipv6_localhost", function(&[], Named("Ipv6Addr".into()))));
-    specs.push(runtime("ipv6_unspecified", function(&[], Named("Ipv6Addr".into()))));
+    specs.push(runtime(
+        "ipv4",
+        function(&[Int, Int, Int, Int], Named("Ipv4Addr".into())),
+    ));
+    specs.push(runtime(
+        "ipv4_from_bits",
+        unary(Int, Named("Ipv4Addr".into())),
+    ));
+    specs.push(runtime(
+        "ipv4_localhost",
+        function(&[], Named("Ipv4Addr".into())),
+    ));
+    specs.push(runtime(
+        "ipv4_unspecified",
+        function(&[], Named("Ipv4Addr".into())),
+    ));
+    specs.push(runtime(
+        "ipv4_broadcast",
+        function(&[], Named("Ipv4Addr".into())),
+    ));
+    specs.push(runtime(
+        "ipv6_localhost",
+        function(&[], Named("Ipv6Addr".into())),
+    ));
+    specs.push(runtime(
+        "ipv6_unspecified",
+        function(&[], Named("Ipv6Addr".into())),
+    ));
     specs.push(runtime(
         "ipv6",
-        function(&[Int, Int, Int, Int, Int, Int, Int, Int], Named("Ipv6Addr".into())),
+        function(
+            &[Int, Int, Int, Int, Int, Int, Int, Int],
+            Named("Ipv6Addr".into()),
+        ),
     ));
     specs.push(runtime(
         "socket_addr",
@@ -563,7 +633,10 @@ fn build_specs() -> Vec<NativeSpec> {
     ));
     specs.push(runtime(
         "socket_addr_v4",
-        function(&[Named("Ipv4Addr".into()), Int], Named("SocketAddrV4".into())),
+        function(
+            &[Named("Ipv4Addr".into()), Int],
+            Named("SocketAddrV4".into()),
+        ),
     ));
     specs.push(runtime(
         "socket_addr_v6",
@@ -574,10 +647,7 @@ fn build_specs() -> Vec<NativeSpec> {
     ));
     specs.push(runtime(
         "resolve",
-        function(
-            &[Str, Int],
-            Array(Box::new(Named("SocketAddr".into()))),
-        ),
+        function(&[Str, Int], Array(Box::new(Named("SocketAddr".into())))),
     ));
     specs.push(runtime(
         "resolve_addr",
@@ -593,7 +663,10 @@ fn build_specs() -> Vec<NativeSpec> {
     ));
     specs.push(runtime(
         "tcp_connect_timeout",
-        function(&[Named("SocketAddr".into()), Int], Named("TcpStream".into())),
+        function(
+            &[Named("SocketAddr".into()), Int],
+            Named("TcpStream".into()),
+        ),
     ));
     specs.push(runtime(
         "tcp_listen",
@@ -634,13 +707,10 @@ fn build_specs() -> Vec<NativeSpec> {
 }
 
 /// Contrats sous la forme historique attendue par le TypeChecker.
-
 static NATIVE_REGISTRY: OnceLock<Vec<NativeSpec>> = OnceLock::new();
 
 fn registry() -> &'static [NativeSpec] {
-    NATIVE_REGISTRY
-        .get_or_init(build_specs)
-        .as_slice()
+    NATIVE_REGISTRY.get_or_init(build_specs).as_slice()
 }
 
 pub fn all() -> HashMap<String, Type> {
@@ -777,7 +847,10 @@ mod tests {
         let specs = registry();
         let mut names = std::collections::HashSet::new();
 
-        for spec in specs.iter().filter(|spec| matches!(spec.kind, NativeKind::Runtime)) {
+        for spec in specs
+            .iter()
+            .filter(|spec| matches!(spec.kind, NativeKind::Runtime))
+        {
             assert!(names.insert(spec.name), "native dupliquée: {}", spec.name);
         }
 
@@ -801,148 +874,202 @@ mod tests {
     fn io_file_and_path_contracts_match_the_runtime_surface() {
         use Type::*;
 
-        assert_eq!(
-            all().remove("print"),
-            Some(Type::Dynamic)
-        );
+        assert_eq!(all().remove("print"), Some(Type::Dynamic));
         assert_eq!(all().remove("println"), Some(Type::Dynamic));
         assert_eq!(all().remove("input"), Some(Type::Dynamic));
 
-        assert_eq!(all().remove("io_file_open"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Named("File".into())),
-        })));
-        assert_eq!(all().remove("io_file_create"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Named("File".into())),
-        })));
-        assert_eq!(all().remove("io_open_options"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![],
-            return_type: Box::new(Named("OpenOptions".into())),
-        })));
-        assert_eq!(all().remove("io_buf_reader"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Named("BufReader".into())),
-        })));
-        assert_eq!(all().remove("io_buf_reader_with_capacity"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Int],
-            return_type: Box::new(Named("BufReader".into())),
-        })));
-        assert_eq!(all().remove("io_buf_writer"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Named("BufWriter".into())),
-        })));
-        assert_eq!(all().remove("io_buf_writer_with_capacity"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Int],
-            return_type: Box::new(Named("BufWriter".into())),
-        })));
-        assert_eq!(all().remove("io_buf_writer_append"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Named("BufWriter".into())),
-        })));
-        assert_eq!(all().remove("io_buf_writer_append_with_capacity"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Int],
-            return_type: Box::new(Named("BufWriter".into())),
-        })));
+        assert_eq!(
+            all().remove("io_file_open"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Named("File".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_file_create"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Named("File".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_open_options"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![],
+                return_type: Box::new(Named("OpenOptions".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_buf_reader"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Named("BufReader".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_buf_reader_with_capacity"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Int],
+                return_type: Box::new(Named("BufReader".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_buf_writer"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Named("BufWriter".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_buf_writer_with_capacity"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Int],
+                return_type: Box::new(Named("BufWriter".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_buf_writer_append"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Named("BufWriter".into())),
+            }))
+        );
+        assert_eq!(
+            all().remove("io_buf_writer_append_with_capacity"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Int],
+                return_type: Box::new(Named("BufWriter".into())),
+            }))
+        );
 
-        assert_eq!(all().remove("file_read"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Str),
-        })));
-        assert_eq!(all().remove("file_read_lines"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Array(Box::new(Str))),
-        })));
-        assert_eq!(all().remove("file_read_bytes"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Array(Box::new(Int))),
-        })));
-        assert_eq!(all().remove("file_write"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Str],
-            return_type: Box::new(None),
-        })));
-        assert_eq!(all().remove("file_write_bytes"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Array(Box::new(Int))],
-            return_type: Box::new(None),
-        })));
-        assert_eq!(all().remove("file_append"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Str],
-            return_type: Box::new(None),
-        })));
-        assert_eq!(all().remove("file_exists"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Bool),
-        })));
-        assert_eq!(all().remove("file_delete"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(None),
-        })));
-        assert_eq!(all().remove("file_size"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str],
-            return_type: Box::new(Int),
-        })));
+        assert_eq!(
+            all().remove("file_read"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Str),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_read_lines"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Array(Box::new(Str))),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_read_bytes"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Array(Box::new(Int))),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_write"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Str],
+                return_type: Box::new(None),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_write_bytes"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Array(Box::new(Int))],
+                return_type: Box::new(None),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_append"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Str],
+                return_type: Box::new(None),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_exists"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Bool),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_delete"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(None),
+            }))
+        );
+        assert_eq!(
+            all().remove("file_size"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str],
+                return_type: Box::new(Int),
+            }))
+        );
 
-        assert_eq!(all().remove("path_join"), Some(Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Dynamic],
-            return_type: Box::new(Str),
-        })));
+        assert_eq!(
+            all().remove("path_join"),
+            Some(Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Dynamic],
+                return_type: Box::new(Str),
+            }))
+        );
         for name in [
             "path_exists",
             "path_is_dir",
@@ -981,10 +1108,7 @@ mod tests {
             );
         }
 
-        for name in [
-            "path_starts_with",
-            "path_ends_with",
-        ] {
+        for name in ["path_starts_with", "path_ends_with"] {
             assert_eq!(
                 all().remove(name),
                 Some(Function(FunctionType {
@@ -1022,30 +1146,41 @@ mod tests {
             ("start".into(), Int),
             ("end".into(), Int),
             ("text".into(), Str),
-            ("groups".into(), Array(Box::new(Generic {
-                name: "Option".into(),
-                arguments: vec![Str],
-            }))),
+            (
+                "groups".into(),
+                Array(Box::new(Generic {
+                    name: "Option".into(),
+                    arguments: vec![Str],
+                })),
+            ),
         ]);
         let find = all().remove("regex_find").expect("regex_find doit exister");
-        assert_eq!(find, Function(FunctionType {
-            generic_params: vec![],
-            is_async: false,
-            generic_constraints: vec![],
-            params: vec![Str, Str],
-            return_type: Box::new(Generic {
-                name: "Result".into(),
-                arguments: vec![
-                    Generic { name: "Option".into(), arguments: vec![regex_match] },
-                    Str,
-                ],
-            }),
-        }));
+        assert_eq!(
+            find,
+            Function(FunctionType {
+                generic_params: vec![],
+                is_async: false,
+                generic_constraints: vec![],
+                params: vec![Str, Str],
+                return_type: Box::new(Generic {
+                    name: "Result".into(),
+                    arguments: vec![
+                        Generic {
+                            name: "Option".into(),
+                            arguments: vec![regex_match]
+                        },
+                        Str,
+                    ],
+                }),
+            })
+        );
     }
 
     #[test]
     fn process_run_has_a_structural_record_result() {
-        let ty = all().remove("process_run").expect("process_run doit exister");
+        let ty = all()
+            .remove("process_run")
+            .expect("process_run doit exister");
 
         assert_eq!(
             ty,

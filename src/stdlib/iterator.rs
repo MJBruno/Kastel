@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 /// Convertit une valeur Kastel en entier i64.
 ///
@@ -81,4 +79,3 @@ pub fn register(globals: &mut HashMap<String, Value>) {
 
     globals.insert("list".to_string(), Value::NativeFunction(native_list));
 }
-

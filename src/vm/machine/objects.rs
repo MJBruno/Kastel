@@ -99,6 +99,36 @@ impl VirtualMachine {
         Ok(())
     }
 
+    pub(crate) fn op_get_bytes_index(&mut self) -> Result<(), RuntimeError> {
+        if self.stack.len() < 2 {
+            return Err(RuntimeError::StackUnderflow);
+        }
+
+        let len = self.stack.len();
+        let bytes_value = self.stack[len - 2].clone();
+        let index_value = self.stack[len - 1].clone();
+        let index = match index_value {
+            Value::Integer(index) if index >= 0 => {
+                usize::try_from(index).map_err(|_| RuntimeError::IndexOutOfBounds)?
+            }
+            Value::Integer(_) => return Err(RuntimeError::IndexOutOfBounds),
+            _ => return Err(RuntimeError::TypeError),
+        };
+
+        let Value::Object(handle) = bytes_value else {
+            return Err(RuntimeError::NotIndexable);
+        };
+        let object = handle.borrow();
+        let Object::Bytes(bytes) = &*object else {
+            return Err(RuntimeError::NotIndexable);
+        };
+        let byte = *bytes.get(index).ok_or(RuntimeError::IndexOutOfBounds)?;
+
+        self.stack.truncate(len - 2);
+        self.push(Value::Integer(i64::from(byte)));
+        Ok(())
+    }
+
     pub(crate) fn op_get_dict_index(&mut self) -> Result<(), RuntimeError> {
         if self.stack.len() < 2 {
             return Err(RuntimeError::StackUnderflow);

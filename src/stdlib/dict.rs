@@ -1,9 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::object::Object,
-    runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value};
 
 /// Copie un instantané des entrées avant `update`/`copy`, avec réservation
 /// explicite afin que les erreurs de capacité récupérables remontent au runtime.
@@ -12,9 +9,9 @@ fn clone_dict_entries(
     operation: &str,
 ) -> Result<Vec<(Value, Value)>, RuntimeError> {
     let mut snapshot = Vec::new();
-    snapshot.try_reserve_exact(entries.len()).map_err(|_| {
-        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
-    })?;
+    snapshot
+        .try_reserve_exact(entries.len())
+        .map_err(|_| RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}")))?;
     snapshot.extend_from_slice(entries);
     Ok(snapshot)
 }
@@ -298,8 +295,6 @@ pub fn dispatch_method(name: &str, args: &[Value]) -> Result<Option<Value>, Runt
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("dict".to_string(), Value::NativeFunction(native_dict));
 }
-
-
 
 #[cfg(test)]
 mod snapshot_tests {

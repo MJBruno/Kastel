@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 pub fn native_barrier(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
@@ -26,4 +24,3 @@ pub fn native_barrier(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("barrier".into(), Value::NativeFunction(native_barrier));
 }
-

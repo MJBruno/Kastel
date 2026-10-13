@@ -1,7 +1,0 @@
-kastel2026 -> accepte
-  echec : 8 caracteres minimum
-  echec : au moins un chiffre
-court -> refuse
-  echec : au moins un chiffre
-  echec : pas d'espace
-sans chiffre -> refuse

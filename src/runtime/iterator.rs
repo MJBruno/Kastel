@@ -250,7 +250,7 @@ impl Value {
                     // représentation `Vec<Value>` en lecture) : on
                     // réutilise donc le même IteratorKind::Array.
                     // -----------------------------------------------
-                    Object::Array(_) | Object::Tuple(_) | Object::Set(_) => {
+                    Object::List(_) | Object::Tuple(_) | Object::Set(_) => {
                         Ok(Value::new_array_iterator(handle.clone()))
                     }
 
@@ -359,7 +359,7 @@ impl Value {
                 let array = array.borrow();
 
                 let length = match &*array {
-                    Object::Array(elements) | Object::Tuple(elements) => elements.len(),
+                    Object::List(elements) | Object::Tuple(elements) => elements.len(),
                     Object::Set(elements) => elements.len(),
                     _ => return Err(RuntimeError::TypeError),
                 };
@@ -382,7 +382,7 @@ impl Value {
     //         Value::Object(handle) => {
     //             matches!(
     //                 &*handle.borrow(),
-    //                 Object::Array(_) | Object::Dict(_) | Object::String(_) | Object::Iterator(_)
+    //                 Object::List(_) | Object::Dict(_) | Object::String(_) | Object::Iterator(_)
     //             )
     //         }
 
@@ -437,7 +437,7 @@ impl Value {
                 let array = array.borrow();
 
                 let elements: &[Value] = match &*array {
-                    Object::Array(elements) | Object::Tuple(elements) => &elements[..],
+                    Object::List(elements) | Object::Tuple(elements) => &elements[..],
                     Object::Set(elements) => &elements[..],
                     _ => return Err(RuntimeError::TypeError),
                 };
@@ -566,9 +566,11 @@ fn drain_to_array_with_limit(value: &Value, limit: usize) -> Result<Value, Runti
             });
         }
 
-        elements.try_reserve(1).map_err(|_| RuntimeError::AllocationFailed {
-            operation: "la matérialisation d'un itérateur",
-        })?;
+        elements
+            .try_reserve(1)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "la matérialisation d'un itérateur",
+            })?;
         elements.push(iterator.iterator_next()?);
     }
 

@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::net::{
-    IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener,
-    TcpStream, UdpSocket,
+    IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener, TcpStream,
+    UdpSocket,
 };
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -280,13 +280,29 @@ impl PartialEq for NetworkState {
         match (self, other) {
             (Self::TcpStream { id: left, .. }, Self::TcpStream { id: right, .. })
             | (Self::TcpListener { id: left, .. }, Self::TcpListener { id: right, .. })
-            | (Self::UdpSocket { id: left, .. }, Self::UdpSocket { id: right, .. }) => left == right,
-            (Self::IpAddr { address: left, .. }, Self::IpAddr { address: right, .. }) => left == right,
-            (Self::Ipv4Addr { address: left, .. }, Self::Ipv4Addr { address: right, .. }) => left == right,
-            (Self::Ipv6Addr { address: left, .. }, Self::Ipv6Addr { address: right, .. }) => left == right,
-            (Self::SocketAddr { address: left, .. }, Self::SocketAddr { address: right, .. }) => left == right,
-            (Self::SocketAddrV4 { address: left, .. }, Self::SocketAddrV4 { address: right, .. }) => left == right,
-            (Self::SocketAddrV6 { address: left, .. }, Self::SocketAddrV6 { address: right, .. }) => left == right,
+            | (Self::UdpSocket { id: left, .. }, Self::UdpSocket { id: right, .. }) => {
+                left == right
+            }
+            (Self::IpAddr { address: left, .. }, Self::IpAddr { address: right, .. }) => {
+                left == right
+            }
+            (Self::Ipv4Addr { address: left, .. }, Self::Ipv4Addr { address: right, .. }) => {
+                left == right
+            }
+            (Self::Ipv6Addr { address: left, .. }, Self::Ipv6Addr { address: right, .. }) => {
+                left == right
+            }
+            (Self::SocketAddr { address: left, .. }, Self::SocketAddr { address: right, .. }) => {
+                left == right
+            }
+            (
+                Self::SocketAddrV4 { address: left, .. },
+                Self::SocketAddrV4 { address: right, .. },
+            ) => left == right,
+            (
+                Self::SocketAddrV6 { address: left, .. },
+                Self::SocketAddrV6 { address: right, .. },
+            ) => left == right,
             _ => false,
         }
     }

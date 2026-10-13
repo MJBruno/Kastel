@@ -1,3 +1,5 @@
+#![allow(clippy::missing_const_for_thread_local)]
+
 use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -41,9 +43,9 @@ fn try_reserve_vec<T>(
     additional: usize,
     operation: &str,
 ) -> Result<(), RuntimeError> {
-    values.try_reserve(additional).map_err(|_| {
-        RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}"))
-    })
+    values
+        .try_reserve(additional)
+        .map_err(|_| RuntimeError::FormatError(format!("mémoire insuffisante pour {operation}")))
 }
 
 pub(crate) struct ContainerGuard(());
@@ -170,8 +172,13 @@ impl Value {
         Self::new_heap_object(Object::String(value))
     }
 
+    /// Construit un tampon d’octets immuable. Le tampon n’a pas d’enfants GC.
+    pub fn new_bytes(value: Vec<u8>) -> Self {
+        Self::new_heap_object(Object::Bytes(value))
+    }
+
     pub fn new_array(elements: Vec<Value>) -> Self {
-        Self::new_heap_object(Object::Array(elements))
+        Self::new_heap_object(Object::List(elements))
     }
 
     /// Construit une valeur `Option<T>` runtime. `None` reste représenté par
@@ -393,7 +400,7 @@ impl Value {
 
     /// Accès en lecture au `Vec<Value>` sous-jacent si cette valeur est
     /// bien un tableau, sinon `TypeError`. Centralise le "déballage"
-    /// `Value::Object -> Object::Array` commun à toutes les méthodes
+    /// `Value::Object -> Object::List` commun à toutes les méthodes
     /// `array_*` ci-dessus.
     fn with_array<R>(
         &self,
@@ -401,7 +408,7 @@ impl Value {
     ) -> Result<R, RuntimeError> {
         match self {
             Value::Object(handle) => match &*handle.borrow() {
-                Object::Array(array) => f(array),
+                Object::List(array) => f(array),
                 _ => Err(RuntimeError::NotIndexable),
             },
 
@@ -415,7 +422,7 @@ impl Value {
     ) -> Result<R, RuntimeError> {
         match self {
             Value::Object(handle) => match &mut *handle.borrow_mut() {
-                Object::Array(array) => f(array),
+                Object::List(array) => f(array),
                 _ => Err(RuntimeError::NotIndexable),
             },
 
@@ -485,7 +492,7 @@ impl Value {
     //
     //   * nombres : `1` et `1.0` sont la même clé, comparés EXACTEMENT
     //     (`Integer(2^53 + 1)` n'égale pas `Float(2^53)`) ;
-    //   * chaînes et tuples : par contenu (les tuples sont immuables) ;
+    //   * chaînes, Bytes et tuples : par contenu (ces valeurs sont immuables) ;
     //   * booléens, `None`, plages, fonctions natives : par valeur ;
     //   * tout autre objet (liste, dict, record, ensemble, fonction, instance) :
     //     par IDENTITÉ.
@@ -539,6 +546,16 @@ impl Value {
         hasher.finish()
     }
 
+    fn hash_float_component(value: f64, state: &mut DefaultHasher) {
+        // Rust considère -0.0 == 0.0 : leurs hachages doivent donc coïncider.
+        let bits = if value == 0.0 {
+            0.0f64.to_bits()
+        } else {
+            value.to_bits()
+        };
+        bits.hash(state);
+    }
+
     fn hash_into(&self, state: &mut DefaultHasher) {
         const I64_MAX_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
 
@@ -569,9 +586,9 @@ impl Value {
 
             Value::Range { start, stop, step } => {
                 4u8.hash(state);
-                start.to_bits().hash(state);
-                stop.to_bits().hash(state);
-                step.to_bits().hash(state);
+                Self::hash_float_component(*start, state);
+                Self::hash_float_component(*stop, state);
+                Self::hash_float_component(*step, state);
             }
 
             Value::NativeFunction(function) => {
@@ -583,6 +600,11 @@ impl Value {
                 Object::String(text) => {
                     6u8.hash(state);
                     text.hash(state);
+                }
+
+                Object::Bytes(bytes) => {
+                    10u8.hash(state);
+                    bytes.hash(state);
                 }
 
                 Object::Tuple(elements) => {
@@ -597,6 +619,24 @@ impl Value {
                 Object::Network(network) => {
                     8u8.hash(state);
                     network.borrow().hash_key(state);
+                }
+
+                // Option et Result sont comparés par valeur dans `equals` :
+                // ils doivent donc aussi être hachés structurellement.
+                Object::Option(value) => match value {
+                    // `None` et `Option(None)` représentent la même absence
+                    // dans le langage ; ils doivent partager leur hachage.
+                    None => 0u8.hash(state),
+                    Some(value) => {
+                        11u8.hash(state);
+                        value.hash_into(state);
+                    }
+                },
+
+                Object::Result { ok, value } => {
+                    12u8.hash(state);
+                    ok.hash(state);
+                    value.hash_into(state);
                 }
 
                 // Identité : le hachage ne dépend PAS du contenu (qui peut
@@ -809,8 +849,7 @@ impl Value {
     // ------------------------------------------------------------
 
     pub fn new_dict(entries: Vec<(Value, Value)>) -> Self {
-        Self::try_new_dict(entries)
-            .expect("échec d'allocation lors de la construction du Dict")
+        Self::try_new_dict(entries).expect("échec d'allocation lors de la construction du Dict")
     }
 
     /// Variante récupérable utilisée quand les données peuvent être contrôlées
@@ -1079,7 +1118,11 @@ impl Value {
                     },
 
                     // `x.length` (propriété) a été remplacé par `x.size()`.
-                    Object::Array(_) | Object::Tuple(_) | Object::Set(_) | Object::String(_)
+                    Object::List(_)
+                    | Object::Tuple(_)
+                    | Object::Set(_)
+                    | Object::String(_)
+                    | Object::Bytes(_)
                         if name == "length" =>
                     {
                         Err(RuntimeError::ObjectFieldNotFound {
@@ -1288,7 +1331,7 @@ impl std::fmt::Display for Value {
                 // pas, on écrit `...` (voir `ContainerGuard`).
                 let is_container = matches!(
                     &*handle.borrow(),
-                    Object::Array(_)
+                    Object::List(_)
                         | Object::Option(_)
                         | Object::Result { .. }
                         | Object::Error { .. }
@@ -1309,8 +1352,9 @@ impl std::fmt::Display for Value {
 
                 match &*handle.borrow() {
                     Object::String(value) => write!(f, "{value}"),
+                    Object::Bytes(value) => write!(f, "Bytes({value:?})"),
 
-                    Object::Array(array) => Self::fmt_sequence(f, "[", "]", array),
+                    Object::List(array) => Self::fmt_sequence(f, "[", "]", array),
 
                     Object::Option(Some(value)) => write!(f, "Some({value})"),
                     Object::Option(None) => write!(f, "None"),
@@ -1512,6 +1556,7 @@ impl Value {
 
             Value::Object(handle) => match &*handle.borrow() {
                 Object::String(value) => !value.is_empty(),
+                Object::Bytes(value) => !value.is_empty(),
                 _ => true,
             },
 
@@ -1539,7 +1584,8 @@ impl Value {
 
             Value::Object(handle) => match &*handle.borrow() {
                 Object::String(_) => "string",
-                Object::Array(_) => "list",
+                Object::Bytes(_) => "Bytes",
+                Object::List(_) => "list",
                 Object::Option(_) => "Option",
                 Object::Result { .. } => "Result",
                 Object::Error { .. } => "Err",
@@ -1789,6 +1835,18 @@ impl Value {
             (Value::Integer(a), Value::Float(b)) => Value::integer_equals_float(a, b),
             (Value::Float(a), Value::Integer(b)) => Value::integer_equals_float(b, a),
             (Value::Float(a), Value::Float(b)) => a == b,
+            (
+                Value::Range {
+                    start: a_start,
+                    stop: a_stop,
+                    step: a_step,
+                },
+                Value::Range {
+                    start: b_start,
+                    stop: b_stop,
+                    step: b_step,
+                },
+            ) => a_start == b_start && a_stop == b_stop && a_step == b_step,
 
             (Value::Boolean(a), Value::Boolean(b)) => a == b,
 
@@ -1796,12 +1854,17 @@ impl Value {
             // avant cette refonte (tableaux/objets/closures n'étaient déjà
             // pas comparés structurellement par `==` : ce n'est pas une
             // régression, c'est la même limite qu'avant, juste préservée).
+            (Value::None, Value::Object(handle)) | (Value::Object(handle), Value::None) => {
+                matches!(&*handle.borrow(), Object::Option(None))
+            }
+
             (Value::Object(a), Value::Object(b)) => {
                 let a_ref = a.borrow();
                 let b_ref = b.borrow();
 
                 match (&*a_ref, &*b_ref) {
                     (Object::String(a_str), Object::String(b_str)) => a_str == b_str,
+                    (Object::Bytes(a_bytes), Object::Bytes(b_bytes)) => a_bytes == b_bytes,
 
                     (Object::Option(a_value), Object::Option(b_value)) => {
                         match (a_value, b_value) {
@@ -1851,7 +1914,6 @@ impl Value {
         }
     }
 }
-
 
 #[cfg(test)]
 mod collection_snapshot_allocation_tests {

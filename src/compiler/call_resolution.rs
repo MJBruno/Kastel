@@ -74,9 +74,10 @@ impl<'a> Callable<'a> {
                 Ok(signature)
             }
             Self::Overloaded(signatures) => {
-                if let Some(signature) = signatures.iter().find(|signature| {
-                    signature.params.len() == arity
-                }) {
+                if let Some(signature) = signatures
+                    .iter()
+                    .find(|signature| signature.params.len() == arity)
+                {
                     return Ok(signature);
                 }
 
@@ -94,11 +95,11 @@ impl<'a> Callable<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_arity, Callable};
+    use super::{Callable, validate_arity};
+    use crate::compiler::builtin_types::Arity;
     use crate::compiler::call_metadata::{
         CallSite, CallTarget, CallableTarget, ResolvedCall, ResolvedCallTable,
     };
-    use crate::compiler::builtin_types::Arity;
     use crate::compiler::types::{FunctionType, Type};
 
     fn signature(arity: usize) -> FunctionType {
@@ -123,7 +124,14 @@ mod tests {
     #[test]
     fn overloaded_signature_selects_by_arity() {
         let signatures = [signature(1), signature(3)];
-        assert_eq!(Callable::Overloaded(&signatures).select(3).unwrap().params.len(), 3);
+        assert_eq!(
+            Callable::Overloaded(&signatures)
+                .select(3)
+                .unwrap()
+                .params
+                .len(),
+            3
+        );
         assert!(Callable::Overloaded(&signatures).select(2).is_err());
     }
 
@@ -133,7 +141,6 @@ mod tests {
         assert_eq!(error.expected, 0);
         assert_eq!(error.found, 4);
     }
-
 
     #[test]
     fn call_target_can_represent_overloaded_user_calls() {
@@ -196,8 +203,12 @@ mod tests {
             _ => panic!("la cible typée doit conserver la signature"),
         }
 
-        let spec = crate::compiler::builtin_types::spec("print").expect("print est un contrat natif");
-        assert!(matches!(CallTarget::Native(spec.clone()), CallTarget::Native(_)));
+        let spec =
+            crate::compiler::builtin_types::spec("print").expect("print est un contrat natif");
+        assert!(matches!(
+            CallTarget::Native(spec.clone()),
+            CallTarget::Native(_)
+        ));
     }
 
     #[test]
@@ -258,7 +269,10 @@ mod tests {
         assert_eq!(selected, Some(signature));
         assert_eq!(return_type, Type::Named("Box".to_string()));
         match target {
-            CallTarget::Constructor { class_name, callable: Some(found) } => {
+            CallTarget::Constructor {
+                class_name,
+                callable: Some(found),
+            } => {
                 assert_eq!(class_name, "Box");
                 assert!(matches!(found, CallableTarget::One(_)));
                 assert_eq!(found.select(2).unwrap().params.len(), 2);
@@ -269,16 +283,17 @@ mod tests {
 
     #[test]
     fn resolved_call_can_represent_an_implicit_constructor() {
-        let resolved = ResolvedCall::implicit_constructor(
-            "Box".to_string(),
-            Type::Named("Box".to_string()),
-        );
+        let resolved =
+            ResolvedCall::implicit_constructor("Box".to_string(), Type::Named("Box".to_string()));
 
         let (target, selected, return_type) = resolved.into_parts();
         assert!(selected.is_none());
         assert_eq!(return_type, Type::Named("Box".to_string()));
         match target {
-            CallTarget::Constructor { class_name, callable: None } => {
+            CallTarget::Constructor {
+                class_name,
+                callable: None,
+            } => {
                 assert_eq!(class_name, "Box");
             }
             other => panic!("unexpected constructor target: {other:?}"),
@@ -296,10 +311,7 @@ mod tests {
     #[test]
     fn resolved_call_can_represent_a_static_method() {
         let signature = signature(0);
-        let resolved = ResolvedCall::from_static_method(
-            "make".to_string(),
-            signature.clone(),
-        );
+        let resolved = ResolvedCall::from_static_method("make".to_string(), signature.clone());
 
         assert_eq!(resolved.signature, Some(signature));
         match resolved.target {
@@ -339,10 +351,7 @@ mod tests {
         let spawn = crate::compiler::builtin_types::spec("spawn")
             .expect("spawn est un intrinsèque enregistré")
             .clone();
-        let resolved = ResolvedCall::special(
-            CallTarget::Native(spawn),
-            Type::Dynamic,
-        );
+        let resolved = ResolvedCall::special(CallTarget::Native(spawn), Type::Dynamic);
 
         assert_eq!(
             resolved.intrinsic(),
@@ -355,10 +364,7 @@ mod tests {
         let println = crate::compiler::builtin_types::spec("println")
             .expect("println est une native runtime")
             .clone();
-        let resolved = ResolvedCall::special(
-            CallTarget::Native(println),
-            Type::None,
-        );
+        let resolved = ResolvedCall::special(CallTarget::Native(println), Type::None);
 
         assert_eq!(resolved.intrinsic(), None);
     }
@@ -377,10 +383,8 @@ mod tests {
 
     #[test]
     fn resolved_call_does_not_report_constructor_as_intrinsic() {
-        let resolved = ResolvedCall::implicit_constructor(
-            "Box".to_string(),
-            Type::Named("Box".to_string()),
-        );
+        let resolved =
+            ResolvedCall::implicit_constructor("Box".to_string(), Type::Named("Box".to_string()));
 
         assert_eq!(resolved.intrinsic(), None);
     }

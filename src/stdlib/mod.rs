@@ -44,19 +44,20 @@ pub(crate) fn to_string_method(args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::new_string(args[0].to_string()))
 }
 
-pub mod array;
 pub mod barrier;
 pub mod buffered_io;
+pub mod bytes;
 pub mod channel;
 pub mod condvar;
 pub mod debug;
 pub mod dict;
 pub mod event;
 pub mod file;
-pub mod io;
 pub mod http;
+pub mod io;
 pub mod iterator;
 pub mod json;
+pub mod list;
 pub mod math;
 pub mod mutex;
 pub mod net;
@@ -78,10 +79,11 @@ pub mod wait_group;
 /// Enregistre toutes les fonctions natives dans les globals du runtime.
 pub fn register_natives(globals: &mut HashMap<String, Value>) {
     io::register(globals);
+    bytes::register(globals);
     http::register(globals);
     math::register(globals);
     string::register(globals);
-    array::register(globals);
+    list::register(globals);
     tuple::register(globals);
     set::register(globals);
     dict::register(globals);
@@ -138,18 +140,20 @@ mod registry_tests {
             })
             .collect::<BTreeSet<_>>();
 
-        let expected = crate::compiler::builtin_types::compiler_native_names()
-            .collect::<BTreeSet<_>>();
+        let expected =
+            crate::compiler::builtin_types::compiler_native_names().collect::<BTreeSet<_>>();
 
         assert_eq!(actual, expected);
 
         let contracts = crate::compiler::builtin_types::specs();
         let intrinsic_count = contracts
             .iter()
-            .filter(|spec| matches!(
-                spec.kind,
-                crate::compiler::builtin_types::NativeKind::Intrinsic(_)
-            ))
+            .filter(|spec| {
+                matches!(
+                    spec.kind,
+                    crate::compiler::builtin_types::NativeKind::Intrinsic(_)
+                )
+            })
             .count();
         assert_eq!(intrinsic_count, 4);
     }
@@ -194,22 +198,24 @@ mod standard_api_tests {
 
         let kind = match receiver {
             Value::Object(handle) => match &*handle.borrow() {
-                Object::Array(_) => 0,
+                Object::List(_) => 0,
                 Object::Dict(_) => 1,
                 Object::Tuple(_) => 2,
                 Object::Set(_) => 3,
                 Object::String(_) => 4,
+                Object::Bytes(_) => 5,
                 _ => panic!("type non pris en charge par ce test"),
             },
             _ => panic!("valeur non objet"),
         };
 
         let result = match kind {
-            0 => array::dispatch_method(name, &args)?,
+            0 => list::dispatch_method(name, &args)?,
             1 => dict::dispatch_method(name, &args)?,
             2 => tuple::dispatch_method(name, &args)?,
             3 => set::dispatch_method(name, &args)?,
-            _ => string::dispatch_method(name, &args)?,
+            4 => string::dispatch_method(name, &args)?,
+            _ => bytes::dispatch_method(name, &args)?,
         };
 
         result.ok_or(RuntimeError::NativeError)
@@ -249,7 +255,10 @@ mod standard_api_tests {
             call(&value, "byte_at", &[Value::Integer(4)]).unwrap(),
             Value::Integer(0xA9),
         );
-        assert_eq!(call(&value, "get", &[Value::Integer(3)]).unwrap(), text("é"));
+        assert_eq!(
+            call(&value, "get", &[Value::Integer(3)]).unwrap(),
+            text("é")
+        );
         assert_eq!(call(&value, "copy", &[]).unwrap(), text("café😀"));
 
         let copy = call(&value, "copy", &[]).unwrap();
@@ -262,6 +271,24 @@ mod standard_api_tests {
         assert!(
             !crate::runtime::gc_handle::Gc::ptr_eq(&original_handle, &copy_handle),
             "copy() doit créer une allocation distincte"
+        );
+    }
+
+    #[test]
+    fn string_to_bytes_preserves_exact_utf8_octets() {
+        let value = text("Aé😀");
+        let bytes = call(&value, "to_bytes", &[]).unwrap();
+        assert_eq!(bytes.type_name(), "Bytes");
+        assert_eq!(
+            call(&bytes, "size", &[]).unwrap(),
+            Value::Integer("Aé😀".len() as i64)
+        );
+        assert_eq!(bytes.to_string(), format!("Bytes({:?})", "Aé😀".as_bytes()));
+        assert_eq!(
+            crate::stdlib::bytes::dispatch_method("to_utf8", &[bytes])
+                .unwrap()
+                .unwrap(),
+            value
         );
     }
 
@@ -367,7 +394,10 @@ mod standard_api_tests {
 
         for name in ["add", "remove", "clear", "copy"] {
             assert!(
-                matches!(tuple::dispatch_method(name, &[t.clone()]), Ok(None)),
+                matches!(
+                    tuple::dispatch_method(name, std::slice::from_ref(&t)),
+                    Ok(None)
+                ),
                 "un tuple ne doit pas exposer {name}()"
             );
         }

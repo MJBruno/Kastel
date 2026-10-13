@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
-use crate::bytecode::chunk::OpCode;
-use crate::error::compile_error::CompileError;
 use super::him::Expression;
 use super::him::Statement;
+use crate::bytecode::chunk::OpCode;
+use crate::error::compile_error::CompileError;
 use crate::runtime::function::Function;
 use crate::runtime::upvalue::Upvalue;
 use crate::runtime::value::Value;
@@ -288,12 +288,11 @@ impl Compiler {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::Compiler;
     use crate::bytecode::chunk::OpCode;
-    use crate::frontend::lexer::lexer::Lexer;
+    use crate::frontend::lexer::Lexer;
     use crate::frontend::parser::Parser;
     use crate::runtime::object::Object;
     use crate::runtime::value::Value;
@@ -517,5 +516,4 @@ mod tests {
             "un accès membre résolu dans une fonction imbriquée doit émettre OpCode::GetProperty"
         );
     }
-
 }

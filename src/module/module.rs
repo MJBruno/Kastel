@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::frontend::{lexer::lexer::Lexer, parser::Parser};
+use crate::frontend::{lexer::Lexer, parser::Parser};
 use crate::module::resolver::{ImportResolution, ModuleResolver};
 use crate::vm::machine::VirtualMachine;
 use crate::{
@@ -103,6 +103,14 @@ impl ModuleLoader {
 
     pub fn loaded_modules(&self) -> Vec<Rc<ModuleInstance>> {
         self.state.borrow().cache.values().cloned().collect()
+    }
+
+    /// Variante non paniquante pour le GC : `None` si le cache est emprunté.
+    pub fn try_loaded_modules(&self) -> Option<Vec<Rc<ModuleInstance>>> {
+        self.state
+            .try_borrow()
+            .ok()
+            .map(|state| state.cache.values().cloned().collect())
     }
 
     pub fn resolve(&self, current_file: &Path, parts: &[String]) -> Result<PathBuf, CompileError> {

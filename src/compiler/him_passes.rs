@@ -262,10 +262,10 @@ impl LivenessAnalyzer {
                 continue;
             };
 
-            if !analysis.live_out[node_id].contains(name) {
-                if let Some(statement_id) = node.statement_id {
-                    dead_stores.insert(statement_id);
-                }
+            if !analysis.live_out[node_id].contains(name)
+                && let Some(statement_id) = node.statement_id
+            {
+                dead_stores.insert(statement_id);
             }
         }
 
@@ -796,15 +796,15 @@ impl<'a> CfgBuilder<'a> {
                     // entrées de contrôle différentes.
                     let finally_continuation = self.reserve_aux_node();
                     let mut continuations = vec![next, self.exit];
-                    if let Some(target) = break_target {
-                        if !continuations.contains(&target) {
-                            continuations.push(target);
-                        }
+                    if let Some(target) = break_target
+                        && !continuations.contains(&target)
+                    {
+                        continuations.push(target);
                     }
-                    if let Some(target) = continue_target {
-                        if !continuations.contains(&target) {
-                            continuations.push(target);
-                        }
+                    if let Some(target) = continue_target
+                        && !continuations.contains(&target)
+                    {
+                        continuations.push(target);
                     }
                     self.nodes[finally_continuation].successors = continuations;
 
@@ -1606,7 +1606,7 @@ fn propagate_aliases_statement(
                     invalidate_alias(&mut arm_environment, &name);
                 }
                 if let Some(guard) = &mut arm.guard {
-                    propagate_aliases_expression(guard, &mut arm_environment);
+                    propagate_aliases_expression(guard, &arm_environment);
                 }
                 propagate_aliases_block(&mut arm.body, &mut arm_environment);
             }
@@ -2652,7 +2652,7 @@ fn propagate_statement(
             let mut nested_environment = environment.clone();
             propagate_statement(inner, &mut nested_environment, &mut nested_output);
             if nested_output.len() == 1 {
-                *inner = Box::new(nested_output.remove(0));
+                **inner = nested_output.remove(0);
             }
             output.push(statement.clone());
         }

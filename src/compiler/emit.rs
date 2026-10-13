@@ -205,7 +205,7 @@ impl Compiler {
 #[cfg(test)]
 mod tests {
     use crate::compiler::compiler::Compiler;
-    use crate::frontend::{lexer::lexer::Lexer, parser::Parser};
+    use crate::frontend::{lexer::Lexer, parser::Parser};
     use crate::runtime::value::Value;
     use crate::stdlib::execute_native;
 

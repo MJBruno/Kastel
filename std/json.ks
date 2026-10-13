@@ -3,6 +3,8 @@
 // Les natives imposent 16 Mio maximum pour le texte JSON en entrée/sortie,
 // et 250 000 valeurs au maximum pendant le décodage.
 
+import std.fs;
+
 export func encode(value: dynamic) -> Result<str, str> {
     try {
         return Ok(json_encode(value));
@@ -20,22 +22,22 @@ export func decode(text: str) -> Result<dynamic, str> {
 }
 
 export func read_file(path: str) -> Result<dynamic, str> {
-    try {
-        return Ok(json_decode(file_read(path)));
-    } catch (error) {
-        return Err(error);
+    match fs.read_text(path) {
+        Ok(text) => {
+            try {
+                return Ok(json_decode(text));
+            } catch (error) {
+                return Err(error);
+            }
+        }
+        Err(error) => { return Err(error); }
     }
 }
 
 export func write_file(path: str, value: dynamic) -> Result<bool, str> {
     match encode(value) {
         Ok(text) => {
-            try {
-                file_write(path, text);
-                return Ok(true);
-            } catch (error) {
-                return Err(error);
-            }
+            return fs.write_text(path, text);
         }
         Err(error) => {
             return Err(error);

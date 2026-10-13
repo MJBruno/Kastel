@@ -213,19 +213,11 @@ impl Compiler {
         Ok(())
     }
 
-    pub(crate) fn resolved_call(
-        &self,
-        line: usize,
-        column: usize,
-    ) -> Option<&ResolvedCall> {
+    pub(crate) fn resolved_call(&self, line: usize, column: usize) -> Option<&ResolvedCall> {
         self.resolved_calls.get(CallSite::new(line, column))
     }
 
-    pub(crate) fn resolved_member(
-        &self,
-        line: usize,
-        column: usize,
-    ) -> Option<&ResolvedMember> {
+    pub(crate) fn resolved_member(&self, line: usize, column: usize) -> Option<&ResolvedMember> {
         self.resolved_members.get(CallSite::new(line, column))
     }
 

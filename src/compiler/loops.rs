@@ -1,6 +1,6 @@
+use super::him::{AssignmentTarget, BinaryOp, Expression, Literal, Pattern, Statement};
 use crate::bytecode::chunk::OpCode;
 use crate::error::compile_error::CompileError;
-use super::him::{AssignmentTarget, BinaryOp, Expression, Literal, Pattern, Statement};
 use crate::runtime::value::Value;
 
 use super::compiler::Compiler;
@@ -287,9 +287,7 @@ impl Compiler {
         match pattern {
             Pattern::Wildcard => Ok(()),
 
-            Pattern::Binding(name) => {
-                self.compile_local_var(name, Some(source), true)
-            }
+            Pattern::Binding(name) => self.compile_local_var(name, Some(source), true),
 
             Pattern::Tuple(patterns) | Pattern::Array(patterns) | Pattern::ArrayRest(patterns) => {
                 for (index, child) in patterns.iter().enumerate() {

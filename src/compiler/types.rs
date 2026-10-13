@@ -126,14 +126,14 @@ impl Type {
                     .collect(),
             ),
 
-            TypeExpr::Tuple(elements) => Type::Tuple(
-                elements
-                    .iter()
-                    .map(Self::from_type_expr)
-                    .collect(),
-            ),
+            TypeExpr::Tuple(elements) => {
+                Type::Tuple(elements.iter().map(Self::from_type_expr).collect())
+            }
 
-            TypeExpr::Function { params, return_type } => Type::Function(FunctionType {
+            TypeExpr::Function {
+                params,
+                return_type,
+            } => Type::Function(FunctionType {
                 generic_params: Vec::new(),
                 is_async: false,
                 generic_constraints: Vec::new(),
@@ -527,6 +527,9 @@ impl Type {
                 | Type::Str,
                 "length",
             ) => Some("size()"),
+            (Type::Named(type_name), "length") if type_name.eq_ignore_ascii_case("Bytes") => {
+                Some("size()")
+            }
 
             (Type::Array(_) | Type::ArrayDynamic, "push") => Some("add(value)"),
 
@@ -596,6 +599,9 @@ impl Type {
 
                 match name {
                     "contains" => method(vec![Type::Dynamic], Type::Bool),
+                    "to_bytes" if matches!(&element, Type::Int | Type::Dynamic) => {
+                        method(vec![], Type::Named("Bytes".into()))
+                    }
                     "copy" => method(vec![], self.clone()),
                     "clear" => method(vec![], Type::None),
                     "add" | "remove" => method(vec![Type::Dynamic], Type::Bool),
@@ -643,6 +649,7 @@ impl Type {
 
             Type::Str => match name {
                 "contains" => method(vec![Type::Dynamic], Type::Bool),
+                "to_bytes" => method(vec![], Type::Named("Bytes".into())),
                 _ => None,
             },
 
@@ -651,6 +658,42 @@ impl Type {
                 _ => None,
             },
 
+            _ => None,
+        }
+    }
+
+    /// Signatures statiques de l’objet immuable `Bytes` (octets UTF-8 bruts).
+    pub fn bytes_member_type(&self, name: &str) -> Option<Type> {
+        if !matches!(self, Type::Named(type_name) if type_name.eq_ignore_ascii_case("Bytes")) {
+            return None;
+        }
+
+        let function = |result: Type| {
+            Type::Function(FunctionType {
+                generic_params: Vec::new(),
+                is_async: false,
+                generic_constraints: Vec::new(),
+                params: Vec::new(),
+                return_type: Box::new(result),
+            })
+        };
+        let method = |params: Vec<Type>, result: Type| {
+            Type::Function(FunctionType {
+                generic_params: Vec::new(),
+                is_async: false,
+                generic_constraints: Vec::new(),
+                params,
+                return_type: Box::new(result),
+            })
+        };
+
+        match name {
+            "to_utf8" => Some(function(Type::Str)),
+            "size" => Some(function(Type::Int)),
+            "is_empty" => Some(function(Type::Bool)),
+            "to_list" => Some(function(Type::Array(Box::new(Type::Int)))),
+            "get" | "byte_at" => Some(method(vec![Type::Int], Type::Int)),
+            "to_string" => Some(function(Type::Str)),
             _ => None,
         }
     }
@@ -916,12 +959,17 @@ impl Type {
         };
         let file = || Type::Named("File".into());
         let options = || Type::Named("OpenOptions".into());
-        let option = |inner: Type| Type::Generic { name: "Option".into(), arguments: vec![inner] };
-        let bytes = || Type::union_of(vec![
-            Type::Str,
-            Type::Array(Box::new(Type::Int)),
-            Type::TupleDynamic,
-        ]);
+        let option = |inner: Type| Type::Generic {
+            name: "Option".into(),
+            arguments: vec![inner],
+        };
+        let bytes = || {
+            Type::union_of(vec![
+                Type::Str,
+                Type::Array(Box::new(Type::Int)),
+                Type::TupleDynamic,
+            ])
+        };
 
         match self {
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("File") => match name {
@@ -930,18 +978,22 @@ impl Type {
                 "read_to_string" => Some(function(vec![], Type::Str)),
                 "write" => Some(function(vec![bytes()], Type::Int)),
                 "write_all" => Some(function(vec![bytes()], Type::None)),
-                "flush" | "sync_all" | "sync_data" | "close" => {
-                    Some(function(vec![], Type::None))
-                }
-                "seek" => Some(function(vec![Type::Int, Type::Named("SeekFrom".into())], Type::Int)),
+                "flush" | "sync_all" | "sync_data" | "close" => Some(function(vec![], Type::None)),
+                "seek" => Some(function(
+                    vec![Type::Int, Type::Named("SeekFrom".into())],
+                    Type::Int,
+                )),
                 "stream_position" => Some(function(vec![], Type::Int)),
                 "set_len" => Some(function(vec![Type::Int], Type::None)),
-                "metadata" => Some(function(vec![], Type::Record(vec![
-                    ("size".into(), Type::Int),
-                    ("is_file".into(), Type::Bool),
-                    ("is_dir".into(), Type::Bool),
-                    ("readonly".into(), Type::Bool),
-                ]))),
+                "metadata" => Some(function(
+                    vec![],
+                    Type::Record(vec![
+                        ("size".into(), Type::Int),
+                        ("is_file".into(), Type::Bool),
+                        ("is_dir".into(), Type::Bool),
+                        ("readonly".into(), Type::Bool),
+                    ]),
+                )),
                 "try_clone" => Some(function(vec![], file())),
                 "is_closed" => Some(function(vec![], Type::Bool)),
                 "path" => Some(function(vec![], Type::Str)),
@@ -960,7 +1012,10 @@ impl Type {
                 "read_to_string" => Some(function(vec![], Type::Str)),
                 "read_to_end" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
                 "buffer" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
-                "seek" => Some(function(vec![Type::Int, Type::Named("SeekFrom".into())], Type::Int)),
+                "seek" => Some(function(
+                    vec![Type::Int, Type::Named("SeekFrom".into())],
+                    Type::Int,
+                )),
                 "stream_position" | "buffer_capacity" => Some(function(vec![], Type::Int)),
                 "close" => Some(function(vec![], Type::None)),
                 "is_closed" => Some(function(vec![], Type::Bool)),
@@ -970,7 +1025,11 @@ impl Type {
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("BufWriter") => match name {
                 "write" => Some(function(vec![bytes()], Type::Int)),
                 "write_all" | "flush" | "sync_all" | "close" => Some(function(
-                    if name == "write_all" { vec![bytes()] } else { vec![] },
+                    if name == "write_all" {
+                        vec![bytes()]
+                    } else {
+                        vec![]
+                    },
                     Type::None,
                 )),
                 "buffer_capacity" => Some(function(vec![], Type::Int)),
@@ -997,10 +1056,8 @@ impl Type {
             name: "Option".into(),
             arguments: vec![inner],
         };
-        let byte_sequence = || Type::union_of(vec![
-            Type::Array(Box::new(Type::Int)),
-            Type::TupleDynamic,
-        ]);
+        let byte_sequence =
+            || Type::union_of(vec![Type::Array(Box::new(Type::Int)), Type::TupleDynamic]);
         let stream = || Type::Named("TcpStream".into());
         let listener = || Type::Named("TcpListener".into());
         let udp = || Type::Named("UdpSocket".into());
@@ -1034,7 +1091,9 @@ impl Type {
             },
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("TcpListener") => match name {
                 "accept" => Some(function(vec![], option(stream()))),
-                "accept_available" => Some(function(vec![Type::Int], Type::Array(Box::new(stream())))),
+                "accept_available" => {
+                    Some(function(vec![Type::Int], Type::Array(Box::new(stream()))))
+                }
                 "try_clone" => Some(function(vec![], listener())),
                 "set_ttl" => Some(function(vec![Type::Int], Type::None)),
                 "ttl" => Some(function(vec![], Type::Int)),
@@ -1051,10 +1110,7 @@ impl Type {
                     vec![byte_sequence(), Type::Str, Type::Int],
                     Type::Int,
                 )),
-                "send_to_addr" => Some(function(
-                    vec![byte_sequence(), socket_addr()],
-                    Type::Int,
-                )),
+                "send_to_addr" => Some(function(vec![byte_sequence(), socket_addr()], Type::Int)),
                 "recv_from" => Some(function(
                     vec![Type::Int],
                     option(Type::Tuple(vec![
@@ -1065,7 +1121,10 @@ impl Type {
                 )),
                 "recv_from_addr" | "peek_from" => Some(function(
                     vec![Type::Int],
-                    option(Type::Tuple(vec![Type::Array(Box::new(Type::Int)), socket_addr()])),
+                    option(Type::Tuple(vec![
+                        Type::Array(Box::new(Type::Int)),
+                        socket_addr(),
+                    ])),
                 )),
                 "connect" => Some(function(vec![Type::Str, Type::Int], Type::None)),
                 "connect_addr" => Some(function(vec![socket_addr()], Type::None)),
@@ -1113,7 +1172,9 @@ impl Type {
                 "octets" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
                 "to_bits" => Some(function(vec![], Type::Int)),
                 "is_broadcast" | "is_link_local" | "is_loopback" | "is_multicast"
-                | "is_private" | "is_documentation" | "is_unspecified" => Some(function(vec![], Type::Bool)),
+                | "is_private" | "is_documentation" | "is_unspecified" => {
+                    Some(function(vec![], Type::Bool))
+                }
                 "to_ipv6_compatible" | "to_ipv6_mapped" => Some(function(vec![], ipv6())),
                 "to_ip" => Some(function(vec![], ip())),
                 "to_string" => Some(function(vec![], Type::Str)),
@@ -1121,10 +1182,12 @@ impl Type {
             },
             Type::Named(type_name) if type_name.eq_ignore_ascii_case("Ipv6Addr") => match name {
                 "segments" | "octets" => Some(function(vec![], Type::Array(Box::new(Type::Int)))),
-                "is_loopback" | "is_multicast" | "is_unique_local"
-                | "is_unicast_link_local" | "is_unspecified" | "is_ipv4_mapped" => {
-                    Some(function(vec![], Type::Bool))
-                }
+                "is_loopback"
+                | "is_multicast"
+                | "is_unique_local"
+                | "is_unicast_link_local"
+                | "is_unspecified"
+                | "is_ipv4_mapped" => Some(function(vec![], Type::Bool)),
                 "to_ipv4" => Some(function(vec![], option(ipv4()))),
                 "to_ip" | "to_canonical" => Some(function(vec![], ip())),
                 "to_string" => Some(function(vec![], Type::Str)),
@@ -1141,26 +1204,30 @@ impl Type {
                 "to_string" => Some(function(vec![], Type::Str)),
                 _ => None,
             },
-            Type::Named(type_name) if type_name.eq_ignore_ascii_case("SocketAddrV4") => match name {
-                "ip" => Some(function(vec![], ipv4())),
-                "port" => Some(function(vec![], Type::Int)),
-                "set_ip" => Some(function(vec![ipv4()], Type::None)),
-                "set_port" => Some(function(vec![Type::Int], Type::None)),
-                "to_socket_addr" => Some(function(vec![], socket_addr())),
-                "to_string" => Some(function(vec![], Type::Str)),
-                _ => None,
-            },
-            Type::Named(type_name) if type_name.eq_ignore_ascii_case("SocketAddrV6") => match name {
-                "ip" => Some(function(vec![], ipv6())),
-                "port" | "flowinfo" | "scope_id" => Some(function(vec![], Type::Int)),
-                "set_ip" => Some(function(vec![ipv6()], Type::None)),
-                "set_port" | "set_flowinfo" | "set_scope_id" => {
-                    Some(function(vec![Type::Int], Type::None))
+            Type::Named(type_name) if type_name.eq_ignore_ascii_case("SocketAddrV4") => {
+                match name {
+                    "ip" => Some(function(vec![], ipv4())),
+                    "port" => Some(function(vec![], Type::Int)),
+                    "set_ip" => Some(function(vec![ipv4()], Type::None)),
+                    "set_port" => Some(function(vec![Type::Int], Type::None)),
+                    "to_socket_addr" => Some(function(vec![], socket_addr())),
+                    "to_string" => Some(function(vec![], Type::Str)),
+                    _ => None,
                 }
-                "to_socket_addr" => Some(function(vec![], socket_addr())),
-                "to_string" => Some(function(vec![], Type::Str)),
-                _ => None,
-            },
+            }
+            Type::Named(type_name) if type_name.eq_ignore_ascii_case("SocketAddrV6") => {
+                match name {
+                    "ip" => Some(function(vec![], ipv6())),
+                    "port" | "flowinfo" | "scope_id" => Some(function(vec![], Type::Int)),
+                    "set_ip" => Some(function(vec![ipv6()], Type::None)),
+                    "set_port" | "set_flowinfo" | "set_scope_id" => {
+                        Some(function(vec![Type::Int], Type::None))
+                    }
+                    "to_socket_addr" => Some(function(vec![], socket_addr())),
+                    "to_string" => Some(function(vec![], Type::Str)),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -1555,6 +1622,34 @@ mod tests {
     }
 
     #[test]
+    fn string_bytes_methods_have_concrete_signatures() {
+        let string = Type::Str;
+        let to_bytes = string
+            .collection_member_type("to_bytes")
+            .expect("str.to_bytes");
+        let Type::Function(to_bytes) = to_bytes else {
+            panic!("function expected")
+        };
+        assert_eq!(*to_bytes.return_type, Type::Named("Bytes".into()));
+
+        let list_of_int = Type::Array(Box::new(Type::Int));
+        let list_to_bytes = list_of_int
+            .collection_member_type("to_bytes")
+            .expect("List<int>.to_bytes");
+        let Type::Function(list_to_bytes) = list_to_bytes else {
+            panic!("function expected")
+        };
+        assert_eq!(*list_to_bytes.return_type, Type::Named("Bytes".into()));
+
+        let bytes = Type::Named("Bytes".into());
+        let to_utf8 = bytes.bytes_member_type("to_utf8").expect("Bytes.to_utf8");
+        let Type::Function(to_utf8) = to_utf8 else {
+            panic!("function expected")
+        };
+        assert_eq!(*to_utf8.return_type, Type::Str);
+    }
+
+    #[test]
     fn network_member_signatures_are_concrete() {
         let stream = Type::Named("TcpStream".into());
         assert_eq!(
@@ -1572,13 +1667,16 @@ mod tests {
         );
 
         let socket = Type::Named("SocketAddr".into());
-        assert_eq!(socket.network_member_type("port"), Some(Type::Function(FunctionType {
-            generic_params: Vec::new(),
-            is_async: false,
-            generic_constraints: Vec::new(),
-            params: Vec::new(),
-            return_type: Box::new(Type::Int),
-        })));
+        assert_eq!(
+            socket.network_member_type("port"),
+            Some(Type::Function(FunctionType {
+                generic_params: Vec::new(),
+                is_async: false,
+                generic_constraints: Vec::new(),
+                params: Vec::new(),
+                return_type: Box::new(Type::Int),
+            }))
+        );
 
         let udp = Type::Named("UdpSocket".into());
         assert_eq!(

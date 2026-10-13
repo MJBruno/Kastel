@@ -62,15 +62,17 @@ impl VirtualMachine {
         allow_gc: bool,
         instruction_budget: Option<usize>,
     ) -> Result<super::RunStatus, RuntimeError> {
+        let _gc_scope = gc::enter_heap(self.gc_heap_id);
         let mut gc_check_counter = 0usize;
         let mut instructions = 0usize;
 
         loop {
             if let Some(error) = self.waiting_error.take()
-                && !self.propagate_runtime_error(error.clone())? {
-                    self.print_profile();
-                    return Err(error);
-                }
+                && !self.propagate_runtime_error(error.clone())?
+            {
+                self.print_profile();
+                return Err(error);
+            }
 
             if let Some(budget) = instruction_budget
                 && instructions >= budget

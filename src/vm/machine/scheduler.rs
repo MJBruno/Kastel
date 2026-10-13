@@ -114,7 +114,11 @@ pub(crate) enum AwaitOutcome {
 pub(crate) const MAIN_TASK_ID: usize = usize::MAX;
 
 pub(crate) struct Scheduler {
+    /// Les tâches de ce scheduler et la VM racine partagent le même tas GC.
+    pub(crate) gc_heap_id: crate::runtime::gc::HeapId,
     pub(crate) tasks: Vec<Option<Box<TaskState>>>,
+    // La capacité couvre tous les slots de tâches : un réveil peut ainsi
+    // remettre en file les tâches précédemment bloquées sans allouer.
     pub(crate) ready: VecDeque<usize>,
     pub(crate) running: Vec<usize>,
     pub(crate) next_id: usize,
@@ -166,6 +170,7 @@ pub(crate) struct Scheduler {
 impl Scheduler {
     pub(crate) fn new() -> Self {
         Self {
+            gc_heap_id: crate::runtime::gc::current_heap_id(),
             tasks: Vec::new(),
             ready: VecDeque::new(),
             running: Vec::new(),
@@ -204,14 +209,14 @@ impl Scheduler {
         // Réserver un identifiant sans le consommer immédiatement. La création
         // de la VM peut échouer (mauvaise arité, capture interdite, etc.) ; dans
         // ce cas, le prochain spawn doit pouvoir réutiliser cet identifiant.
-        let (id, next_id) = {
+        let (id, next_id, heap_id) = {
             let scheduler = shared.borrow();
             let id = scheduler.next_id;
             if id != scheduler.tasks.len() {
                 return Err(RuntimeError::InvalidFunction);
             }
             let next_id = id.checked_add(1).ok_or(RuntimeError::InvalidFunction)?;
-            (id, next_id)
+            (id, next_id, scheduler.gc_heap_id)
         };
 
         let weak = Rc::downgrade(shared);
@@ -223,6 +228,7 @@ impl Scheduler {
             module_path,
             weak.clone(),
             id,
+            heap_id,
         )?;
 
         let mut scheduler = shared.borrow_mut();
@@ -237,12 +243,10 @@ impl Scheduler {
             .map_err(|_| RuntimeError::AllocationFailed {
                 operation: "scheduler task table",
             })?;
-        scheduler
-            .ready
-            .try_reserve(1)
-            .map_err(|_| RuntimeError::AllocationFailed {
-                operation: "scheduler ready queue",
-            })?;
+        // Une tâche bloquée peut redevenir prête plus tard, au même instant
+        // que toutes les autres tâches bloquées. Il faut donc pouvoir stocker
+        // jusqu'à un identifiant par slot de tâche, pas seulement le prochain.
+        Self::reserve_ready_queue_capacity(&mut scheduler.ready, next_id)?;
 
         let detached = Rc::new(Cell::new(false));
         let pending_detach = scheduler.pending_detach.clone();
@@ -597,10 +601,7 @@ impl Scheduler {
     /// Les slots des tâches en cours sont temporairement `None` aussi : ils
     /// sont protégés par `running` afin de préserver leurs identifiants.
     fn trim_trailing_empty_task_slots(&mut self) {
-        loop {
-            let Some(last_id) = self.tasks.len().checked_sub(1) else {
-                break;
-            };
+        while let Some(last_id) = self.tasks.len().checked_sub(1) {
             if self.running.contains(&last_id) || self.tasks[last_id].is_some() {
                 break;
             }
@@ -751,6 +752,120 @@ impl Scheduler {
         None
     }
 
+    /// Prépare la table scheduler et la file FIFO du mutex avant de publier
+    /// l'inscription. Un échec ne doit pas laisser une entrée d'attente partielle.
+    fn reserve_mutex_wait_capacity(
+        waiting_mutexes: &mut HashMap<usize, Rc<RefCell<MutexState>>>,
+        waiters: &mut VecDeque<usize>,
+        task_id: usize,
+        additional_waiters: usize,
+    ) -> Result<(), RuntimeError> {
+        if !waiting_mutexes.contains_key(&task_id) {
+            waiting_mutexes
+                .try_reserve(1)
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler mutex wait table",
+                })?;
+        }
+
+        waiters
+            .try_reserve(additional_waiters)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler mutex wait queue",
+            })
+    }
+
+    /// Enregistre une attente sur un mutex après réservation de toutes les
+    /// capacités nécessaires. Les publications qui suivent les réservations
+    /// ne doivent plus provoquer de croissance des structures concernées.
+    fn register_mutex_waiter(
+        waiting_mutexes: &mut HashMap<usize, Rc<RefCell<MutexState>>>,
+        task_id: usize,
+        mutex: &Rc<RefCell<MutexState>>,
+    ) -> Result<(), RuntimeError> {
+        let mut state = mutex.borrow_mut();
+        let needs_waiter = !state.waiters.contains(&task_id);
+        Self::reserve_mutex_wait_capacity(
+            waiting_mutexes,
+            &mut state.waiters,
+            task_id,
+            if needs_waiter { 1 } else { 0 },
+        )?;
+
+        if needs_waiter {
+            state.waiters.push_back(task_id);
+        }
+        drop(state);
+
+        waiting_mutexes.insert(task_id, mutex.clone());
+        Ok(())
+    }
+
+    /// Réserve les deux structures d'une attente RWLock avant de publier
+    /// le waiter. Une erreur de capacité ne doit pas laisser l'une des deux
+    /// structures dans un état logiquement modifié.
+    fn reserve_rwlock_wait_capacity(
+        waiting_rwlocks: &mut HashMap<usize, Rc<RefCell<RwLockState>>>,
+        waiters: &mut VecDeque<(usize, RwLockMode)>,
+        task_id: usize,
+        additional_waiters: usize,
+    ) -> Result<(), RuntimeError> {
+        if !waiting_rwlocks.contains_key(&task_id) {
+            waiting_rwlocks
+                .try_reserve(1)
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler rwlock wait table",
+                })?;
+        }
+
+        waiters
+            .try_reserve(additional_waiters)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler rwlock wait queue",
+            })
+    }
+
+    /// Publie une attente RWLock uniquement après avoir réservé la capacité
+    /// requise dans la file FIFO et la table scheduler.
+    fn register_rwlock_waiter(
+        waiting_rwlocks: &mut HashMap<usize, Rc<RefCell<RwLockState>>>,
+        task_id: usize,
+        rwlock: &Rc<RefCell<RwLockState>>,
+        mode: RwLockMode,
+    ) -> Result<(), RuntimeError> {
+        let mut state = rwlock.borrow_mut();
+        let needs_waiter = !state.waiters.iter().any(|(id, _)| *id == task_id);
+        Self::reserve_rwlock_wait_capacity(
+            waiting_rwlocks,
+            &mut state.waiters,
+            task_id,
+            if needs_waiter { 1 } else { 0 },
+        )?;
+
+        if needs_waiter {
+            state.waiters.push_back((task_id, mode));
+        }
+        drop(state);
+
+        waiting_rwlocks.insert(task_id, rwlock.clone());
+        Ok(())
+    }
+
+    fn reserve_ready_queue_capacity(
+        ready: &mut VecDeque<usize>,
+        task_slots: usize,
+    ) -> Result<(), RuntimeError> {
+        // VecDeque::try_reserve prend un nombre supplémentaire relatif à len,
+        // pas à capacity. Garantir capacité >= task_slots suffit si chaque
+        // tâche possède au plus une entrée prête à la fois.
+        let additional = task_slots.saturating_sub(ready.len());
+        ready
+            .try_reserve(additional)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler ready queue",
+            })
+    }
+
     fn reserve_sleeping_task_capacity(
         sleeping_tasks: &mut HashMap<usize, Instant>,
         additional: usize,
@@ -827,9 +942,8 @@ impl Scheduler {
         }
 
         let sleeping_tasks = &self.sleeping_tasks;
-        self.timers.retain(|Reverse((deadline, task_id))| {
-            sleeping_tasks.get(task_id) == Some(deadline)
-        });
+        self.timers
+            .retain(|Reverse((deadline, task_id))| sleeping_tasks.get(task_id) == Some(deadline));
     }
 
     fn mutex_key(mutex: &Rc<RefCell<MutexState>>) -> usize {
@@ -877,12 +991,7 @@ impl Scheduler {
             }
             Some(owner_id) if owner_id == task_id => Err(RuntimeError::MutexDeadlock),
             Some(_) => {
-                let mut state = mutex.borrow_mut();
-                if !state.waiters.contains(&task_id) {
-                    state.waiters.push_back(task_id);
-                }
-                drop(state);
-                scheduler.waiting_mutexes.insert(task_id, mutex.clone());
+                Self::register_mutex_waiter(&mut scheduler.waiting_mutexes, task_id, mutex)?;
                 Ok(false)
             }
         }
@@ -1046,11 +1155,13 @@ impl Scheduler {
             return Ok(true);
         }
 
-        if !state.waiters.iter().any(|(id, _)| *id == task_id) {
-            state.waiters.push_back((task_id, RwLockMode::Read));
-        }
         drop(state);
-        scheduler.waiting_rwlocks.insert(task_id, rwlock.clone());
+        Self::register_rwlock_waiter(
+            &mut scheduler.waiting_rwlocks,
+            task_id,
+            rwlock,
+            RwLockMode::Read,
+        )?;
         Ok(false)
     }
 
@@ -1111,11 +1222,13 @@ impl Scheduler {
             return Ok(true);
         }
 
-        if !state.waiters.iter().any(|(id, _)| *id == task_id) {
-            state.waiters.push_back((task_id, RwLockMode::Write));
-        }
         drop(state);
-        scheduler.waiting_rwlocks.insert(task_id, rwlock.clone());
+        Self::register_rwlock_waiter(
+            &mut scheduler.waiting_rwlocks,
+            task_id,
+            rwlock,
+            RwLockMode::Write,
+        )?;
         Ok(false)
     }
 
@@ -1297,6 +1410,53 @@ impl Scheduler {
         Rc::as_ptr(event) as usize
     }
 
+    /// Réserve la table scheduler et la file de l'événement avant de publier
+    /// une attente. Un échec ne doit laisser aucun waiter partiellement inscrit.
+    fn reserve_event_wait_capacity(
+        waiting_events: &mut HashMap<usize, Rc<RefCell<EventState>>>,
+        waiters: &mut VecDeque<usize>,
+        task_id: usize,
+        additional_waiters: usize,
+    ) -> Result<(), RuntimeError> {
+        if !waiting_events.contains_key(&task_id) {
+            waiting_events
+                .try_reserve(1)
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler event wait table",
+                })?;
+        }
+
+        waiters
+            .try_reserve(additional_waiters)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler event wait queue",
+            })
+    }
+
+    /// Enregistre une seule attente par tâche, en préservant l'ordre FIFO.
+    fn register_event_waiter(
+        waiting_events: &mut HashMap<usize, Rc<RefCell<EventState>>>,
+        task_id: usize,
+        event: &Rc<RefCell<EventState>>,
+    ) -> Result<(), RuntimeError> {
+        let mut state = event.borrow_mut();
+        let needs_waiter = !state.waiters.contains(&task_id);
+        Self::reserve_event_wait_capacity(
+            waiting_events,
+            &mut state.waiters,
+            task_id,
+            if needs_waiter { 1 } else { 0 },
+        )?;
+
+        if needs_waiter {
+            state.waiters.push_back(task_id);
+        }
+        drop(state);
+
+        waiting_events.insert(task_id, event.clone());
+        Ok(())
+    }
+
     pub(crate) fn wait_on_event(
         shared: &Rc<RefCell<Self>>,
         task_id: usize,
@@ -1312,12 +1472,7 @@ impl Scheduler {
             return Ok(true);
         }
 
-        let mut state = event.borrow_mut();
-        if !state.waiters.contains(&task_id) {
-            state.waiters.push_back(task_id);
-        }
-        drop(state);
-        scheduler.waiting_events.insert(task_id, event);
+        Self::register_event_waiter(&mut scheduler.waiting_events, task_id, &event)?;
         Ok(false)
     }
 
@@ -1983,11 +2138,16 @@ impl Scheduler {
             return Err(RuntimeError::TaskNotFound);
         }
 
-        let waiters = scheduler.waiting_channels.entry(key).or_default();
-        if !waiters.contains(&task_id) {
-            waiters.push_back(task_id);
-        }
-
+        let keys = [key];
+        let staged = Self::prepare_channel_wait_queues(
+            &mut scheduler.waiting_channels,
+            &keys,
+            task_id,
+            1,
+            "scheduler channel receiver wait table",
+            "scheduler channel receiver wait queue",
+        )?;
+        Self::publish_channel_waiters(&mut scheduler.waiting_channels, &keys, task_id, staged);
         Ok(())
     }
 
@@ -2004,11 +2164,21 @@ impl Scheduler {
             return Err(RuntimeError::TaskNotFound);
         }
 
-        let waiters = scheduler.waiting_channel_senders.entry(key).or_default();
-        if !waiters.contains(&task_id) {
-            waiters.push_back(task_id);
-        }
-
+        let keys = [key];
+        let staged = Self::prepare_channel_wait_queues(
+            &mut scheduler.waiting_channel_senders,
+            &keys,
+            task_id,
+            1,
+            "scheduler channel sender wait table",
+            "scheduler channel sender wait queue",
+        )?;
+        Self::publish_channel_waiters(
+            &mut scheduler.waiting_channel_senders,
+            &keys,
+            task_id,
+            staged,
+        );
         Ok(())
     }
 
@@ -2028,7 +2198,18 @@ impl Scheduler {
             return Err(RuntimeError::TaskNotFound);
         }
 
-        let mut keys = Vec::with_capacity(channels.len());
+        // Build all key lists with fallible reservations before publishing any
+        // registration. A select can wait on several channels and both directions.
+        let mut keys = Vec::new();
+        let mut receiver_keys = Vec::new();
+        let mut sender_keys = Vec::new();
+        for key_list in [&mut keys, &mut receiver_keys, &mut sender_keys] {
+            key_list
+                .try_reserve(channels.len())
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler select channel keys",
+                })?;
+        }
 
         for ((channel, _), send_value) in channels.iter().zip(send_values) {
             let key = Self::channel_key(channel);
@@ -2036,21 +2217,138 @@ impl Scheduler {
                 keys.push(key);
             }
 
-            if send_value.is_some() {
-                let waiters = scheduler.waiting_channel_senders.entry(key).or_default();
-                if !waiters.contains(&task_id) {
-                    waiters.push_back(task_id);
-                }
+            let direction_keys = if send_value.is_some() {
+                &mut sender_keys
             } else {
-                let waiters = scheduler.waiting_channels.entry(key).or_default();
-                if !waiters.contains(&task_id) {
-                    waiters.push_back(task_id);
-                }
+                &mut receiver_keys
+            };
+            if !direction_keys.contains(&key) {
+                direction_keys.push(key);
             }
         }
 
+        scheduler
+            .waiting_selects
+            .try_reserve(1)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler select wait table",
+            })?;
+
+        // The helper reserves existing queues and stages queues for missing keys.
+        // If either direction fails, only capacities may have changed; no waiter
+        // has been published in either map yet.
+        let staged_receivers = Self::prepare_channel_wait_queues(
+            &mut scheduler.waiting_channels,
+            &receiver_keys,
+            task_id,
+            1,
+            "scheduler select receiver wait table",
+            "scheduler select receiver wait queue",
+        )?;
+        let staged_senders = Self::prepare_channel_wait_queues(
+            &mut scheduler.waiting_channel_senders,
+            &sender_keys,
+            task_id,
+            1,
+            "scheduler select sender wait table",
+            "scheduler select sender wait queue",
+        )?;
+
+        // All fallible allocations have completed. From here, inserts and queue
+        // pushes fit into the reserved capacities, so the select is published as
+        // one logical operation.
+        Self::publish_channel_waiters(
+            &mut scheduler.waiting_channels,
+            &receiver_keys,
+            task_id,
+            staged_receivers,
+        );
+        Self::publish_channel_waiters(
+            &mut scheduler.waiting_channel_senders,
+            &sender_keys,
+            task_id,
+            staged_senders,
+        );
         scheduler.waiting_selects.insert(task_id, keys);
         Ok(())
+    }
+
+    /// Prépare les files d'attente sans y ajouter de waiter. Toutes les allocations
+    /// susceptibles d'échouer sont réalisées avant la phase de publication.
+    fn prepare_channel_wait_queues(
+        queues: &mut HashMap<usize, VecDeque<usize>>,
+        keys: &[usize],
+        task_id: usize,
+        additional: usize,
+        table_operation: &'static str,
+        queue_operation: &'static str,
+    ) -> Result<Vec<(usize, VecDeque<usize>)>, RuntimeError> {
+        let mut missing_count = 0usize;
+        for (index, key) in keys.iter().enumerate() {
+            if !queues.contains_key(key) && !keys[..index].contains(key) {
+                missing_count = missing_count.saturating_add(1);
+            }
+        }
+
+        let mut staged = Vec::new();
+        staged
+            .try_reserve(missing_count)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler channel wait staging",
+            })?;
+        queues
+            .try_reserve(missing_count)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: table_operation,
+            })?;
+
+        for (index, key) in keys.iter().enumerate() {
+            if keys[..index].contains(key) {
+                continue;
+            }
+
+            if let Some(waiters) = queues.get_mut(key) {
+                if !waiters.contains(&task_id) {
+                    waiters.try_reserve(additional).map_err(|_| {
+                        RuntimeError::AllocationFailed {
+                            operation: queue_operation,
+                        }
+                    })?;
+                }
+            } else {
+                let mut waiters = VecDeque::new();
+                waiters
+                    .try_reserve(additional)
+                    .map_err(|_| RuntimeError::AllocationFailed {
+                        operation: queue_operation,
+                    })?;
+                staged.push((*key, waiters));
+            }
+        }
+
+        Ok(staged)
+    }
+
+    /// Publie les files préallouées puis ajoute le waiter sans provoquer de
+    /// nouvelle allocation. Les clés fournies sont dédupliquées par l'appelant.
+    fn publish_channel_waiters(
+        queues: &mut HashMap<usize, VecDeque<usize>>,
+        keys: &[usize],
+        task_id: usize,
+        staged: Vec<(usize, VecDeque<usize>)>,
+    ) {
+        for (key, waiters) in staged {
+            queues.insert(key, waiters);
+        }
+
+        for key in keys {
+            let waiters = queues
+                .get_mut(key)
+                .expect("channel waiter queue must be reserved before publication");
+            if !waiters.contains(&task_id) {
+                waiters.push_back(task_id);
+            }
+        }
     }
 
     fn unregister_channel_waits(scheduler: &mut Self, task_id: usize) {
@@ -2142,11 +2440,7 @@ impl Scheduler {
 
                 let resumed = match scheduler.tasks.get_mut(task_id).and_then(Option::as_mut) {
                     Some(task) => {
-                        if task
-                            .vm
-                            .resume_from_select(index, Value::None, true)
-                            .is_ok()
-                        {
+                        if task.vm.resume_from_select(index, Value::None, true).is_ok() {
                             task.status = TaskStateStatus::Ready;
                             true
                         } else {
@@ -2738,15 +3032,74 @@ impl Scheduler {
             cursor = next;
         }
 
-        scheduler.waiting_tasks.insert(waiter_id, target_id);
-
-        scheduler
-            .task_waiters
-            .entry(target_id)
-            .or_default()
-            .push_back(waiter_id);
+        scheduler.register_task_wait(waiter_id, target_id)?;
 
         Ok(AwaitOutcome::Waiting)
+    }
+
+    /// Réserve toutes les capacités nécessaires à l'inscription d'un `await`
+    /// avant de publier une relation d'attente. Si une réservation échoue,
+    /// aucune entrée logique n'est ajoutée dans les tables de dépendances.
+    fn reserve_task_wait_capacity(
+        waiting_tasks: &mut HashMap<usize, usize>,
+        task_waiters: &mut HashMap<usize, VecDeque<usize>>,
+        target_id: usize,
+        additional: usize,
+    ) -> Result<(), RuntimeError> {
+        waiting_tasks
+            .try_reserve(additional)
+            .map_err(|_| RuntimeError::AllocationFailed {
+                operation: "scheduler task wait map",
+            })?;
+
+        if let Some(waiters) = task_waiters.get_mut(&target_id) {
+            waiters
+                .try_reserve(additional)
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler task waiter queue",
+                })?;
+        } else {
+            task_waiters
+                .try_reserve(1)
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler task waiter table",
+                })?;
+
+            let mut waiters = VecDeque::new();
+            waiters
+                .try_reserve(additional)
+                .map_err(|_| RuntimeError::AllocationFailed {
+                    operation: "scheduler task waiter queue",
+                })?;
+
+            // Toutes les réservations ont réussi. L'entrée vide est publiée
+            // juste avant l'ajout du waiter, sans possibilité d'erreur ensuite.
+            task_waiters.insert(target_id, waiters);
+        }
+
+        Ok(())
+    }
+
+    fn register_task_wait(
+        &mut self,
+        waiter_id: usize,
+        target_id: usize,
+    ) -> Result<(), RuntimeError> {
+        Self::reserve_task_wait_capacity(
+            &mut self.waiting_tasks,
+            &mut self.task_waiters,
+            target_id,
+            1,
+        )?;
+
+        // La queue et la table ont été réservées : ces écritures ne nécessitent
+        // plus de croissance mémoire, et la relation est publiée une seule fois.
+        self.task_waiters
+            .get_mut(&target_id)
+            .ok_or(RuntimeError::NativeError)?
+            .push_back(waiter_id);
+        self.waiting_tasks.insert(waiter_id, target_id);
+        Ok(())
     }
 
     fn unregister_task_wait(&mut self, waiter_id: usize) {
@@ -2946,7 +3299,6 @@ impl Scheduler {
     }
 }
 
-
 #[cfg(test)]
 mod task_slot_reclamation_tests {
     use super::*;
@@ -3078,5 +3430,319 @@ mod timer_allocation_tests {
         assert_eq!(scheduler.sleeping_tasks.len(), 1);
         assert_eq!(scheduler.timers.len(), 1);
         assert_eq!(scheduler.next_timer_deadline(), Some(live_deadline));
+    }
+}
+
+#[cfg(test)]
+mod task_wait_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn task_wait_capacity_overflow_does_not_publish_a_waiter() {
+        let mut waiting_tasks = HashMap::new();
+        let mut task_waiters = HashMap::new();
+
+        let result = Scheduler::reserve_task_wait_capacity(
+            &mut waiting_tasks,
+            &mut task_waiters,
+            7,
+            usize::MAX,
+        );
+
+        assert!(result.is_err());
+        assert!(waiting_tasks.is_empty());
+        assert!(task_waiters.is_empty());
+    }
+
+    #[test]
+    fn task_wait_registration_reserves_capacity_and_preserves_fifo_order() {
+        let mut scheduler = Scheduler::new();
+
+        scheduler.register_task_wait(11, 42).unwrap();
+        scheduler.register_task_wait(12, 42).unwrap();
+
+        assert_eq!(scheduler.waiting_tasks.get(&11), Some(&42));
+        assert_eq!(scheduler.waiting_tasks.get(&12), Some(&42));
+        let waiters: Vec<_> = scheduler.task_waiters[&42].iter().copied().collect();
+        assert_eq!(waiters, vec![11, 12]);
+    }
+}
+
+#[cfg(test)]
+mod channel_wait_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn channel_wait_queue_capacity_overflow_does_not_publish_a_waiter() {
+        let mut queues = HashMap::new();
+        let keys = [7usize];
+
+        let result = Scheduler::prepare_channel_wait_queues(
+            &mut queues,
+            &keys,
+            11,
+            usize::MAX,
+            "test channel wait table",
+            "test channel wait queue",
+        );
+
+        assert!(result.is_err());
+        assert!(queues.is_empty());
+    }
+
+    #[test]
+    fn channel_wait_registration_reserves_capacity_and_preserves_fifo_order() {
+        let mut queues = HashMap::new();
+        let keys = [7usize];
+
+        for task_id in [11usize, 12, 13] {
+            let staged = Scheduler::prepare_channel_wait_queues(
+                &mut queues,
+                &keys,
+                task_id,
+                1,
+                "test channel wait table",
+                "test channel wait queue",
+            )
+            .unwrap();
+            Scheduler::publish_channel_waiters(&mut queues, &keys, task_id, staged);
+        }
+
+        let waiters: Vec<_> = queues[&7].iter().copied().collect();
+        assert_eq!(waiters, vec![11, 12, 13]);
+    }
+
+    #[test]
+    fn channel_select_queue_reservation_failure_keeps_existing_waiters_unchanged() {
+        let mut queues = HashMap::new();
+        queues.insert(7usize, VecDeque::from([99usize]));
+        let keys = [7usize];
+
+        let result = Scheduler::prepare_channel_wait_queues(
+            &mut queues,
+            &keys,
+            11,
+            usize::MAX,
+            "test select wait table",
+            "test select wait queue",
+        );
+
+        assert!(result.is_err());
+        assert_eq!(queues.len(), 1);
+        assert_eq!(queues[&7].iter().copied().collect::<Vec<_>>(), vec![99]);
+    }
+}
+
+#[cfg(test)]
+mod ready_queue_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn ready_queue_capacity_covers_all_task_slots() {
+        let mut ready = VecDeque::from([2usize, 5, 7]);
+        let initial_items: Vec<_> = ready.iter().copied().collect();
+
+        Scheduler::reserve_ready_queue_capacity(&mut ready, 128).unwrap();
+
+        assert!(ready.capacity() >= 128);
+        assert_eq!(ready.iter().copied().collect::<Vec<_>>(), initial_items);
+    }
+
+    #[test]
+    fn ready_queue_reservation_rejects_capacity_overflow_without_mutation() {
+        let mut ready = VecDeque::from([3usize, 8]);
+        let before: Vec<_> = ready.iter().copied().collect();
+
+        let result = Scheduler::reserve_ready_queue_capacity(&mut ready, usize::MAX);
+
+        assert!(result.is_err());
+        assert_eq!(ready.iter().copied().collect::<Vec<_>>(), before);
+    }
+}
+
+#[cfg(test)]
+mod mutex_wait_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn mutex_wait_registration_reserves_capacity_and_preserves_fifo_order() {
+        let mut waiting_mutexes = HashMap::new();
+        let mutex = Rc::new(RefCell::new(MutexState::new()));
+
+        for task_id in [11usize, 12, 13] {
+            Scheduler::register_mutex_waiter(&mut waiting_mutexes, task_id, &mutex).unwrap();
+        }
+
+        let waiters: Vec<_> = mutex.borrow().waiters.iter().copied().collect();
+        assert_eq!(waiters, vec![11, 12, 13]);
+        assert_eq!(waiting_mutexes.len(), 3);
+        assert!(
+            waiting_mutexes
+                .values()
+                .all(|waiting| Rc::ptr_eq(waiting, &mutex))
+        );
+    }
+
+    #[test]
+    fn repeated_mutex_wait_registration_does_not_duplicate_a_task() {
+        let mut waiting_mutexes = HashMap::new();
+        let mutex = Rc::new(RefCell::new(MutexState::new()));
+
+        Scheduler::register_mutex_waiter(&mut waiting_mutexes, 11, &mutex).unwrap();
+        Scheduler::register_mutex_waiter(&mut waiting_mutexes, 11, &mutex).unwrap();
+
+        assert_eq!(
+            mutex.borrow().waiters.iter().copied().collect::<Vec<_>>(),
+            vec![11]
+        );
+        assert_eq!(waiting_mutexes.len(), 1);
+    }
+
+    #[test]
+    fn mutex_wait_queue_capacity_overflow_does_not_publish_wait_state() {
+        let mut waiting_mutexes = HashMap::new();
+        let mut waiters = VecDeque::from([99usize]);
+        let initial_waiters: Vec<_> = waiters.iter().copied().collect();
+
+        let result = Scheduler::reserve_mutex_wait_capacity(
+            &mut waiting_mutexes,
+            &mut waiters,
+            7,
+            usize::MAX,
+        );
+
+        assert!(result.is_err());
+        assert!(waiting_mutexes.is_empty());
+        assert_eq!(waiters.iter().copied().collect::<Vec<_>>(), initial_waiters);
+    }
+}
+
+#[cfg(test)]
+mod rwlock_wait_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn rwlock_wait_registration_reserves_capacity_and_preserves_fifo_order() {
+        let mut waiting_rwlocks = HashMap::new();
+        let rwlock = Rc::new(RefCell::new(RwLockState::new()));
+
+        for (task_id, mode) in [
+            (11usize, RwLockMode::Read),
+            (12usize, RwLockMode::Write),
+            (13usize, RwLockMode::Read),
+        ] {
+            Scheduler::register_rwlock_waiter(&mut waiting_rwlocks, task_id, &rwlock, mode)
+                .unwrap();
+        }
+
+        let waiters: Vec<_> = rwlock.borrow().waiters.iter().copied().collect();
+        assert_eq!(
+            waiters,
+            vec![
+                (11, RwLockMode::Read),
+                (12, RwLockMode::Write),
+                (13, RwLockMode::Read),
+            ]
+        );
+        assert_eq!(waiting_rwlocks.len(), 3);
+        assert!(
+            waiting_rwlocks
+                .values()
+                .all(|waiting| Rc::ptr_eq(waiting, &rwlock))
+        );
+    }
+
+    #[test]
+    fn repeated_rwlock_wait_registration_does_not_duplicate_a_task() {
+        let mut waiting_rwlocks = HashMap::new();
+        let rwlock = Rc::new(RefCell::new(RwLockState::new()));
+
+        Scheduler::register_rwlock_waiter(&mut waiting_rwlocks, 11, &rwlock, RwLockMode::Read)
+            .unwrap();
+        Scheduler::register_rwlock_waiter(&mut waiting_rwlocks, 11, &rwlock, RwLockMode::Read)
+            .unwrap();
+
+        assert_eq!(
+            rwlock.borrow().waiters.iter().copied().collect::<Vec<_>>(),
+            vec![(11, RwLockMode::Read)]
+        );
+        assert_eq!(waiting_rwlocks.len(), 1);
+    }
+
+    #[test]
+    fn rwlock_wait_queue_capacity_overflow_does_not_publish_wait_state() {
+        let mut waiting_rwlocks = HashMap::new();
+        let mut waiters = VecDeque::from([(99usize, RwLockMode::Write)]);
+        let initial_waiters: Vec<_> = waiters.iter().copied().collect();
+
+        let result = Scheduler::reserve_rwlock_wait_capacity(
+            &mut waiting_rwlocks,
+            &mut waiters,
+            7,
+            usize::MAX,
+        );
+
+        assert!(result.is_err());
+        assert!(waiting_rwlocks.is_empty());
+        assert_eq!(waiters.iter().copied().collect::<Vec<_>>(), initial_waiters);
+    }
+}
+
+#[cfg(test)]
+mod event_wait_allocation_tests {
+    use super::*;
+
+    #[test]
+    fn event_wait_registration_reserves_capacity_and_preserves_fifo_order() {
+        let mut waiting_events = HashMap::new();
+        let event = Rc::new(RefCell::new(EventState::new()));
+
+        for task_id in [21usize, 22, 23] {
+            Scheduler::register_event_waiter(&mut waiting_events, task_id, &event).unwrap();
+        }
+
+        assert_eq!(
+            event.borrow().waiters.iter().copied().collect::<Vec<_>>(),
+            vec![21, 22, 23]
+        );
+        assert_eq!(waiting_events.len(), 3);
+        assert!(
+            waiting_events
+                .values()
+                .all(|waiting| Rc::ptr_eq(waiting, &event))
+        );
+    }
+
+    #[test]
+    fn repeated_event_wait_registration_does_not_duplicate_a_task() {
+        let mut waiting_events = HashMap::new();
+        let event = Rc::new(RefCell::new(EventState::new()));
+
+        Scheduler::register_event_waiter(&mut waiting_events, 21, &event).unwrap();
+        Scheduler::register_event_waiter(&mut waiting_events, 21, &event).unwrap();
+
+        assert_eq!(
+            event.borrow().waiters.iter().copied().collect::<Vec<_>>(),
+            vec![21]
+        );
+        assert_eq!(waiting_events.len(), 1);
+    }
+
+    #[test]
+    fn event_wait_queue_capacity_overflow_does_not_publish_wait_state() {
+        let mut waiting_events = HashMap::new();
+        let mut waiters = VecDeque::from([99usize]);
+        let initial_waiters: Vec<_> = waiters.iter().copied().collect();
+
+        let result = Scheduler::reserve_event_wait_capacity(
+            &mut waiting_events,
+            &mut waiters,
+            7,
+            usize::MAX,
+        );
+
+        assert!(result.is_err());
+        assert!(waiting_events.is_empty());
+        assert_eq!(waiters.iter().copied().collect::<Vec<_>>(), initial_waiters);
     }
 }

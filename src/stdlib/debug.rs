@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 pub fn native_inspect(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
@@ -33,4 +31,3 @@ pub fn register(globals: &mut HashMap<String, Value>) {
 
     globals.insert("debug".to_string(), Value::NativeFunction(native_debug));
 }
-

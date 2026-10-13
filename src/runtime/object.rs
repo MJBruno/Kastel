@@ -22,7 +22,11 @@ use crate::runtime::value::Value;
 pub enum Object {
     String(String),
 
-    Array(Vec<Value>),
+    /// Séquence immuable d’octets, distincte d’une `List<int>`.
+    /// Le runtime garantit que chaque élément est un octet (0..=255).
+    Bytes(Vec<u8>),
+
+    List(Vec<Value>),
 
     /// Valeur optionnelle : `Some(value)` ou `None`.
     /// `None` existe aussi comme valeur primitive Kastel ; la VM traite les
@@ -242,7 +246,7 @@ impl Object {
         }
 
         match self {
-            Object::Array(elements) | Object::Tuple(elements) => {
+            Object::List(elements) | Object::Tuple(elements) => {
                 for value in elements.iter() {
                     collect(value, out);
                 }
@@ -306,11 +310,34 @@ impl Object {
         }
     }
 
-    pub(crate) fn break_cycle(&mut self) {
+    /// Vérifie sans mutation que le nettoyage peut accéder aux ressources
+    /// internes. Le GC effectue cette prévalidation pour tout le tas avant
+    /// de casser le moindre cycle ; ainsi, un emprunt actif ne laisse pas
+    /// des enfants nettoyés derrière un parent qui n'a pas pu être vidé.
+    pub(crate) fn can_break_cycle(&self) -> bool {
         match self {
-            Object::String(_) => {}
+            Object::Channel(channel) => channel.try_borrow_mut().is_ok(),
+            Object::Mutex(mutex) => mutex.try_borrow_mut().is_ok(),
+            Object::Semaphore(semaphore) => semaphore.try_borrow_mut().is_ok(),
+            Object::WaitGroup(wait_group) => wait_group.try_borrow_mut().is_ok(),
+            Object::Barrier(barrier) => barrier.try_borrow_mut().is_ok(),
+            Object::RwLock(rwlock) => rwlock.try_borrow_mut().is_ok(),
+            Object::Event(event) => event.try_borrow_mut().is_ok(),
+            Object::Condvar(condvar) => condvar.try_borrow_mut().is_ok(),
+            Object::Network(network) => network.try_borrow_mut().is_ok(),
+            Object::File(file) => file.try_borrow_mut().is_ok(),
+            Object::BufReader(reader) => reader.try_borrow_mut().is_ok(),
+            Object::BufWriter(writer) => writer.try_borrow_mut().is_ok(),
+            _ => true,
+        }
+    }
 
-            Object::Array(elements) => {
+    pub(crate) fn break_cycle(&mut self) -> bool {
+        // false = une ressource interne est empruntée ; le GC réessaiera plus tard.
+        match self {
+            Object::String(_) | Object::Bytes(_) => {}
+
+            Object::List(elements) => {
                 elements.clear();
             }
 
@@ -327,60 +354,94 @@ impl Object {
             Object::Task(_) => {}
 
             Object::Channel(channel) => {
-                channel.borrow_mut().queue.clear();
+                let Ok(mut channel) = channel.try_borrow_mut() else {
+                    return false;
+                };
+                channel.queue.clear();
             }
 
             Object::Mutex(mutex) => {
-                let mut mutex = mutex.borrow_mut();
+                let Ok(mut mutex) = mutex.try_borrow_mut() else {
+                    return false;
+                };
                 mutex.owner = None;
                 mutex.waiters.clear();
             }
 
             Object::Semaphore(semaphore) => {
-                semaphore.borrow_mut().waiters.clear();
+                let Ok(mut semaphore) = semaphore.try_borrow_mut() else {
+                    return false;
+                };
+                semaphore.waiters.clear();
             }
 
             Object::WaitGroup(wait_group) => {
-                wait_group.borrow_mut().waiters.clear();
+                let Ok(mut wait_group) = wait_group.try_borrow_mut() else {
+                    return false;
+                };
+                wait_group.waiters.clear();
             }
 
             Object::Barrier(barrier) => {
-                barrier.borrow_mut().waiters.clear();
+                let Ok(mut barrier) = barrier.try_borrow_mut() else {
+                    return false;
+                };
+                barrier.waiters.clear();
             }
 
             Object::RwLock(rwlock) => {
-                let mut rwlock = rwlock.borrow_mut();
+                let Ok(mut rwlock) = rwlock.try_borrow_mut() else {
+                    return false;
+                };
                 rwlock.writer = None;
                 rwlock.readers.clear();
                 rwlock.waiters.clear();
             }
 
             Object::Event(event) => {
-                event.borrow_mut().waiters.clear();
+                let Ok(mut event) = event.try_borrow_mut() else {
+                    return false;
+                };
+                event.waiters.clear();
             }
 
             Object::Condvar(condvar) => {
-                condvar.borrow_mut().waiters.clear();
+                let Ok(mut condvar) = condvar.try_borrow_mut() else {
+                    return false;
+                };
+                condvar.waiters.clear();
             }
 
             Object::Network(network) => {
-                network.borrow_mut().close();
+                let Ok(mut network) = network.try_borrow_mut() else {
+                    return false;
+                };
+                network.close();
             }
 
             Object::File(file) => {
-                file.borrow_mut().close();
+                let Ok(mut file) = file.try_borrow_mut() else {
+                    return false;
+                };
+                file.close();
             }
 
             Object::OpenOptions(_) => {}
 
             Object::BufReader(reader) => {
-                reader.borrow_mut().close();
+                let Ok(mut reader) = reader.try_borrow_mut() else {
+                    return false;
+                };
+                reader.close();
             }
 
             Object::BufWriter(writer) => {
                 // La fermeture déclenchée par le GC ne peut pas transmettre
                 // une erreur. La méthode close() explicite, elle, la propage.
-                let _ = writer.borrow_mut().close();
+                let Ok(mut writer) = writer.try_borrow_mut() else {
+                    return false;
+                };
+                let _ = writer.close();
             }
 
             Object::Tuple(elements) => {
@@ -490,5 +551,7 @@ impl Object {
                 let _ = class;
             }
         }
+
+        true
     }
 }

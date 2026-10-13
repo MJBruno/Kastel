@@ -40,7 +40,10 @@ impl Parser {
 
     /// `func(int, str) -> bool`
     fn parse_function_type(&mut self) -> Result<TypeExpr, ParserError> {
-        self.consume(TokenKind::Function, "'func' attendu dans le type de fonction")?;
+        self.consume(
+            TokenKind::Function,
+            "'func' attendu dans le type de fonction",
+        )?;
         self.consume(TokenKind::LeftParen, "'(' attendu après 'func'")?;
 
         let mut params = Vec::new();
@@ -62,8 +65,14 @@ impl Parser {
             }
         }
 
-        self.consume(TokenKind::RightParen, "')' attendu après les paramètres du type de fonction")?;
-        self.consume(TokenKind::Arrow, "'->' attendu après les paramètres du type de fonction")?;
+        self.consume(
+            TokenKind::RightParen,
+            "')' attendu après les paramètres du type de fonction",
+        )?;
+        self.consume(
+            TokenKind::Arrow,
+            "'->' attendu après les paramètres du type de fonction",
+        )?;
 
         let return_type = self.parse_type_expression()?;
 
@@ -364,7 +373,7 @@ impl Parser {
 mod tuple_type_tests {
     use crate::frontend::{
         ast::{Statement, TypeExpr},
-        lexer::lexer::Lexer,
+        lexer::Lexer,
     };
 
     use super::Parser;
@@ -389,9 +398,7 @@ mod tuple_type_tests {
             .expect("lexer should accept tuple type syntax");
 
         let mut parser = Parser::new(tokens);
-        let statements = parser
-            .parse()
-            .expect("parser should accept tuple types");
+        let statements = parser.parse().expect("parser should accept tuple types");
 
         let Statement::Function {
             param_types,
@@ -436,9 +443,7 @@ mod tuple_type_tests {
             .expect("lexer should accept tuple type syntax");
 
         let mut parser = Parser::new(tokens);
-        let statements = parser
-            .parse()
-            .expect("parser should accept tuple types");
+        let statements = parser.parse().expect("parser should accept tuple types");
 
         let Statement::Function {
             param_types,
@@ -449,15 +454,9 @@ mod tuple_type_tests {
             panic!("expected first function");
         };
 
-        assert_eq!(
-            param_types[0],
-            Some(TypeExpr::Tuple(Vec::new()))
-        );
+        assert_eq!(param_types[0], Some(TypeExpr::Tuple(Vec::new())));
 
-        assert_eq!(
-            return_type,
-            &Some(TypeExpr::Tuple(Vec::new()))
-        );
+        assert_eq!(return_type, &Some(TypeExpr::Tuple(Vec::new())));
 
         let Statement::Function {
             param_types,
@@ -470,16 +469,12 @@ mod tuple_type_tests {
 
         assert_eq!(
             param_types[0],
-            Some(TypeExpr::Tuple(vec![
-                TypeExpr::Named("int".to_string())
-            ]))
+            Some(TypeExpr::Tuple(vec![TypeExpr::Named("int".to_string())]))
         );
 
         assert_eq!(
             return_type,
-            &Some(TypeExpr::Tuple(vec![
-                TypeExpr::Named("str".to_string())
-            ]))
+            &Some(TypeExpr::Tuple(vec![TypeExpr::Named("str".to_string())]))
         );
     }
 
@@ -496,9 +491,7 @@ mod tuple_type_tests {
             .expect("lexer should accept function type syntax");
 
         let mut parser = Parser::new(tokens);
-        let statements = parser
-            .parse()
-            .expect("parser should accept function types");
+        let statements = parser.parse().expect("parser should accept function types");
 
         let Statement::Function { param_types, .. } = unwrap_function(&statements[0]) else {
             panic!("expected function declaration");
@@ -534,11 +527,7 @@ mod tuple_type_tests {
             .parse()
             .expect("parser should accept generic tuple types");
 
-        let Statement::Function {
-            return_type,
-            ..
-        } = unwrap_function(&statements[0])
-        else {
+        let Statement::Function { return_type, .. } = unwrap_function(&statements[0]) else {
             panic!("expected first function");
         };
 
@@ -553,11 +542,7 @@ mod tuple_type_tests {
             })
         );
 
-        let Statement::Function {
-            return_type,
-            ..
-        } = unwrap_function(&statements[1])
-        else {
+        let Statement::Function { return_type, .. } = unwrap_function(&statements[1]) else {
             panic!("expected second function");
         };
 

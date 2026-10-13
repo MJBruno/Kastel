@@ -1,9 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::object::Object,
-    runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value};
 
 /// Construit une variable de condition associée à un `Mutex`.
 pub fn native_condvar(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -31,4 +28,3 @@ pub fn native_condvar(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("condvar".into(), Value::NativeFunction(native_condvar));
 }
-

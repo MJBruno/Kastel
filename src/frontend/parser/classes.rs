@@ -3,7 +3,7 @@ use crate::frontend::ast::*;
 use crate::frontend::lexer::token::TokenKind;
 
 use super::Parser;
- 
+
 impl Parser {
     // ============================================================
     // CLASS

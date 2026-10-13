@@ -162,7 +162,7 @@ impl VirtualMachine {
                     let object = array.borrow();
 
                     let elements: &[Value] = match &*object {
-                        Object::Array(elements) | Object::Tuple(elements) => &elements[..],
+                        Object::List(elements) | Object::Tuple(elements) => &elements[..],
                         Object::Set(elements) => &elements[..],
                         _ => return Err(RuntimeError::TypeError),
                     };
@@ -661,16 +661,16 @@ impl VirtualMachine {
 
             // Les deux réservations précèdent toute mutation logique. En cas
             // d'échec, ni la liste finale ni ses racines temporaires n'avancent.
-            values.try_reserve(1).map_err(|_| {
-                RuntimeError::AllocationFailed {
+            values
+                .try_reserve(1)
+                .map_err(|_| RuntimeError::AllocationFailed {
                     operation: "la collecte d'un itérateur",
-                }
-            })?;
-            self.temp_roots.try_reserve(1).map_err(|_| {
-                RuntimeError::AllocationFailed {
+                })?;
+            self.temp_roots
+                .try_reserve(1)
+                .map_err(|_| RuntimeError::AllocationFailed {
                     operation: "la protection GC pendant la collecte d'un itérateur",
-                }
-            })?;
+                })?;
 
             let value = self.iterator_next_value(iterator)?;
             self.temp_roots.push(value.clone());
@@ -786,7 +786,6 @@ impl VirtualMachine {
     }
 }
 
-
 #[cfg(test)]
 mod collection_limit_tests {
     use std::rc::Rc;
@@ -794,7 +793,7 @@ mod collection_limit_tests {
     use crate::{
         compiler::compiler::Compiler,
         error::runtime_error::RuntimeError,
-        frontend::{lexer::lexer::Lexer, parser::Parser},
+        frontend::{lexer::Lexer, parser::Parser},
         runtime::value::Value,
         stdlib::execute_native,
         vm::machine::VirtualMachine,
@@ -828,6 +827,9 @@ mod collection_limit_tests {
             error,
             RuntimeError::ResourceLimitExceeded { limit: 3, .. }
         ));
-        assert_eq!(vm.iterator_next_value(&iterator).unwrap(), Value::Integer(3));
+        assert_eq!(
+            vm.iterator_next_value(&iterator).unwrap(),
+            Value::Integer(3)
+        );
     }
 }

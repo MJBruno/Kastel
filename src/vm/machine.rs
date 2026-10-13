@@ -194,6 +194,8 @@ pub struct VirtualMachine {
     pub(crate) last_result: Option<Value>,
     pub(crate) scheduler: Weak<RefCell<scheduler::Scheduler>>,
     pub(crate) scheduler_owner: Option<Rc<RefCell<scheduler::Scheduler>>>,
+    /// Identifiant du tas GC partagé par cette VM, ses tâches et ses modules.
+    pub(crate) gc_heap_id: crate::runtime::gc::HeapId,
 
     pub(crate) natives: HashMap<String, Value>,
 
@@ -236,6 +238,8 @@ impl VirtualMachine {
         module_path: Option<PathBuf>,
         module_loader: ModuleLoader,
     ) -> Self {
+        let gc_heap_id = crate::runtime::gc::new_heap_id();
+        let _gc_scope = crate::runtime::gc::enter_heap(gc_heap_id);
         let chunk = Rc::clone(&function.chunk);
         let local_count = function.local_count as usize;
         let globals = Rc::new(RefCell::new(HashMap::new()));
@@ -283,6 +287,7 @@ impl VirtualMachine {
             last_result: None,
             scheduler,
             scheduler_owner: Some(scheduler_owner),
+            gc_heap_id,
             natives: HashMap::new(),
 
             module_loader,
@@ -308,7 +313,9 @@ impl VirtualMachine {
         module_path: Option<PathBuf>,
         module_loader: ModuleLoader,
         globals: Rc<RefCell<HashMap<String, Value>>>,
+        gc_heap_id: crate::runtime::gc::HeapId,
     ) -> Self {
+        let _gc_scope = crate::runtime::gc::enter_heap(gc_heap_id);
         let chunk = Rc::clone(&function.chunk);
         let local_count = function.local_count as usize;
         let closure = Object::new_closure(function, Vec::new(), Rc::downgrade(&globals));
@@ -352,6 +359,7 @@ impl VirtualMachine {
             last_result: None,
             scheduler,
             scheduler_owner: Some(scheduler_owner),
+            gc_heap_id,
             natives: HashMap::new(),
             module_loader,
             module_path,
@@ -376,7 +384,9 @@ impl VirtualMachine {
         module_path: Option<PathBuf>,
         scheduler: Weak<RefCell<scheduler::Scheduler>>,
         task_id: usize,
+        gc_heap_id: crate::runtime::gc::HeapId,
     ) -> Result<Self, RuntimeError> {
+        let _gc_scope = crate::runtime::gc::enter_heap(gc_heap_id);
         let (arity, local_count, chunk, upvalue_count) = {
             let closure_ref = crate::vm::machine::bytecode::frame_closure(&closure);
             (
@@ -438,6 +448,7 @@ impl VirtualMachine {
             last_result: None,
             scheduler,
             scheduler_owner: None,
+            gc_heap_id,
             natives: HashMap::new(),
             module_loader,
             module_path,
@@ -932,8 +943,14 @@ impl VirtualMachine {
         module_loader: ModuleLoader,
         globals: Rc<RefCell<HashMap<String, Value>>>,
     ) -> Result<HashMap<String, Value>, RuntimeError> {
-        let mut vm =
-            Self::new_with_loader_and_globals(function, Some(module_path), module_loader, globals);
+        let gc_heap_id = crate::runtime::gc::current_heap_id();
+        let mut vm = Self::new_with_loader_and_globals(
+            function,
+            Some(module_path),
+            module_loader,
+            globals,
+            gc_heap_id,
+        );
 
         if let Err(error) = vm.run() {
             return Err(RuntimeError::WithLocation {

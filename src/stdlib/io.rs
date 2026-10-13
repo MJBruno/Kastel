@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, Write};
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 use super::string::format_string;
 
@@ -94,17 +92,10 @@ mod tests {
     #[test]
     fn rendering_accepts_single_values_and_format_arguments() {
         assert_eq!(render_arguments(&[string("hello")]).unwrap(), "hello");
+        assert_eq!(render_arguments(&[Value::Integer(42)]).unwrap(), "42");
         assert_eq!(
-            render_arguments(&[Value::Integer(42)]).unwrap(),
-            "42"
-        );
-        assert_eq!(
-            render_arguments(&[
-                string("hello {} {}"),
-                string("kastel"),
-                Value::Integer(1),
-            ])
-            .unwrap(),
+            render_arguments(&[string("hello {} {}"), string("kastel"), Value::Integer(1),])
+                .unwrap(),
             "hello kastel 1"
         );
     }
@@ -113,7 +104,10 @@ mod tests {
     fn rendering_requires_a_first_argument_and_a_string_format_for_multiple_values() {
         assert!(matches!(
             render_arguments(&[]),
-            Err(RuntimeError::WrongArgumentCount { expected: 1, found: 0 })
+            Err(RuntimeError::WrongArgumentCount {
+                expected: 1,
+                found: 0
+            })
         ));
         assert!(matches!(
             render_arguments(&[Value::Integer(1), Value::Integer(2)]),
@@ -125,8 +119,10 @@ mod tests {
     fn native_input_accepts_zero_or_one_argument() {
         assert!(matches!(
             native_input(&[string("prompt"), string("extra")]),
-            Err(RuntimeError::WrongArgumentCount { expected: 1, found: 2 })
+            Err(RuntimeError::WrongArgumentCount {
+                expected: 1,
+                found: 2
+            })
         ));
     }
 }
-

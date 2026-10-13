@@ -5,16 +5,33 @@ use crate::runtime::value::Value;
 
 impl VirtualMachine {
     pub fn collect_garbage(&mut self) -> usize {
-        let globals = self.globals.borrow();
-        let modules = self.module_loader.loaded_modules();
+        let _gc_scope = gc::enter_heap(self.gc_heap_id);
+        // Emprunts NON paniquants : si une racine est momentanément illisible,
+        // collecter avec des racines incomplètes viderait des objets vivants.
+        // On reporte donc la collecte entière.
+        let Ok(globals) = self.globals.try_borrow() else {
+            return gc::defer_collection();
+        };
+        let Some(modules) = self.module_loader.try_loaded_modules() else {
+            return gc::defer_collection();
+        };
+
         let mut scheduler_values = Vec::new();
         let mut scheduler_upvalues = Vec::new();
 
         if let Some(scheduler) = self.scheduler.upgrade() {
-            scheduler
-                .borrow()
-                .append_gc_roots(&mut scheduler_values, &mut scheduler_upvalues);
+            match scheduler.try_borrow() {
+                Ok(scheduler) => {
+                    scheduler.append_gc_roots(&mut scheduler_values, &mut scheduler_upvalues);
+                }
+                Err(_) => return gc::defer_collection(),
+            }
         }
+
+        // Valeurs en attente tenues par CETTE VM (hors du scheduler tant
+        // qu'elle s'exécute) : canal/verrou attendu, valeur à envoyer, erreur
+        // lancée par une autre tâche, dernier résultat.
+        self.append_pending_roots(&mut scheduler_values);
 
         gc::collect(gc::GcRoots {
             temp: &self.temp_roots,
@@ -26,6 +43,34 @@ impl VirtualMachine {
             extra_values: &scheduler_values,
             extra_upvalues: &scheduler_upvalues,
         })
+    }
+
+    fn append_pending_roots(&self, values: &mut Vec<Value>) {
+        let singles = [
+            &self.waiting_channel,
+            &self.waiting_channel_send,
+            &self.waiting_mutex,
+            &self.waiting_semaphore,
+            &self.waiting_wait_group,
+            &self.waiting_barrier,
+            &self.waiting_rwlock,
+            &self.waiting_event,
+            &self.waiting_condvar,
+            &self.last_result,
+        ];
+        values.extend(singles.into_iter().flatten().cloned());
+
+        if let Some(channels) = &self.waiting_select_channels {
+            values.extend(channels.iter().cloned());
+        }
+
+        if let Some(send_values) = &self.waiting_select_send_values {
+            values.extend(send_values.iter().flatten().cloned());
+        }
+
+        if let Some(error) = &self.waiting_error {
+            super::scheduler::Scheduler::root_runtime_error(error, values);
+        }
     }
 
     /// Épingle les racines de CETTE VM tant que la garde renvoyée existe.

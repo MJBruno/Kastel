@@ -120,7 +120,7 @@ fn encode_object(handle: &Gc<Object>, out: &mut String) -> Result<(), RuntimeErr
     // débordement de pile natif.
     let is_container = matches!(
         &*handle.borrow(),
-        Object::Array(_) | Object::Tuple(_) | Object::Set(_) | Object::Dict(_) | Object::Record(_)
+        Object::List(_) | Object::Tuple(_) | Object::Set(_) | Object::Dict(_) | Object::Record(_)
     );
 
     let _guard = if is_container {
@@ -132,7 +132,7 @@ fn encode_object(handle: &Gc<Object>, out: &mut String) -> Result<(), RuntimeErr
     match &*handle.borrow() {
         Object::String(text) => encode_string(text, out),
 
-        Object::Array(items) => {
+        Object::List(items) => {
             append_output_char(out, '[')?;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
@@ -456,6 +456,22 @@ impl JsonParser {
         Ok(Value::new_array(items))
     }
 
+    /// Lit exactement les quatre chiffres hexadécimaux qui suivent `\\u`.
+    /// La validation des paires de substituts est effectuée par `parse_string`.
+    fn parse_unicode_escape(&mut self) -> Result<u16, RuntimeError> {
+        let mut code = 0_u16;
+
+        for _ in 0..4 {
+            let digit = self
+                .advance()
+                .and_then(|character| character.to_digit(16))
+                .ok_or_else(|| self.error("échappement \\u invalide"))?;
+            code = (code << 4) | digit as u16;
+        }
+
+        Ok(code)
+    }
+
     fn parse_string(&mut self) -> Result<String, RuntimeError> {
         self.expect('"')?;
 
@@ -476,18 +492,33 @@ impl JsonParser {
                     Some('r') => push_decoded_char(&mut result, '\r')?,
                     Some('t') => push_decoded_char(&mut result, '\t')?,
                     Some('u') => {
-                        let mut code: u32 = 0;
+                        let first = self.parse_unicode_escape()?;
+                        let scalar = match first {
+                            // JSON represents characters outside the BMP as UTF-16 surrogate pairs.
+                            0xD800..=0xDBFF => {
+                                if self.advance() != Some('\\') || self.advance() != Some('u') {
+                                    return Err(
+                                        self.error("substitut Unicode haut sans paire \\u valide")
+                                    );
+                                }
 
-                        for _ in 0..4 {
-                            let digit = self
-                                .advance()
-                                .and_then(|c| c.to_digit(16))
-                                .ok_or_else(|| self.error("échappement \\u invalide"))?;
+                                let second = self.parse_unicode_escape()?;
+                                if !(0xDC00..=0xDFFF).contains(&second) {
+                                    return Err(self.error(
+                                        "substitut Unicode bas invalide dans la paire \\u",
+                                    ));
+                                }
 
-                            code = code * 16 + digit;
-                        }
+                                0x1_0000
+                                    + (((first as u32 - 0xD800) << 10) | (second as u32 - 0xDC00))
+                            }
+                            0xDC00..=0xDFFF => {
+                                return Err(self.error("substitut Unicode bas sans substitut haut"));
+                            }
+                            _ => first as u32,
+                        };
 
-                        let character = char::from_u32(code)
+                        let character = char::from_u32(scalar)
                             .ok_or_else(|| self.error("code Unicode invalide"))?;
                         push_decoded_char(&mut result, character)?;
                     }
@@ -615,8 +646,6 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     register_one(globals, "json_decode", native_json_decode);
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,7 +676,10 @@ mod tests {
 
     #[test]
     fn json_preserves_integer_and_float_numbers() {
-        assert_eq!(native_json_decode(&[string("42")]).unwrap(), Value::Integer(42));
+        assert_eq!(
+            native_json_decode(&[string("42")]).unwrap(),
+            Value::Integer(42)
+        );
 
         match native_json_decode(&[string("-1.25e2")]).unwrap() {
             Value::Float(value) => assert_eq!(value, -125.0),
@@ -661,6 +693,25 @@ mod tests {
             assert!(
                 native_json_decode(&[string(input)]).is_err(),
                 "JSON invalide accepté: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_decodes_utf16_surrogate_pairs() {
+        let decoded = native_json_decode(&[string(r#""\uD834\uDD1E""#)]).unwrap();
+        assert_eq!(decoded.as_string_value().as_deref(), Some("𝄞"));
+
+        let decoded = native_json_decode(&[string(r#""\u00E9""#)]).unwrap();
+        assert_eq!(decoded.as_string_value().as_deref(), Some("é"));
+    }
+
+    #[test]
+    fn json_rejects_unpaired_utf16_surrogates() {
+        for input in [r#""\uD834""#, r#""\uDD1E""#, r#""\uD834\u0041""#] {
+            assert!(
+                native_json_decode(&[string(input)]).is_err(),
+                "JSON avec substitut non apparié accepté: {input}"
             );
         }
     }
@@ -702,8 +753,17 @@ mod tests {
 
     #[test]
     fn json_reports_wrong_argument_types_and_arities() {
-        assert!(matches!(native_json_encode(&[]), Err(RuntimeError::WrongArgumentCount { .. })));
-        assert!(matches!(native_json_decode(&[Value::Integer(1)]), Err(RuntimeError::TypeError)));
-        assert!(matches!(native_json_decode(&[]), Err(RuntimeError::WrongArgumentCount { .. })));
+        assert!(matches!(
+            native_json_encode(&[]),
+            Err(RuntimeError::WrongArgumentCount { .. })
+        ));
+        assert!(matches!(
+            native_json_decode(&[Value::Integer(1)]),
+            Err(RuntimeError::TypeError)
+        ));
+        assert!(matches!(
+            native_json_decode(&[]),
+            Err(RuntimeError::WrongArgumentCount { .. })
+        ));
     }
 }

@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 // ============================================================
 //                         HELPERS
@@ -67,7 +65,11 @@ fn append_bounded_limit(
     Ok(())
 }
 
-fn append_bounded(output: &mut String, fragment: &str, operation: &str) -> Result<(), RuntimeError> {
+fn append_bounded(
+    output: &mut String,
+    fragment: &str,
+    operation: &str,
+) -> Result<(), RuntimeError> {
     append_bounded_limit(output, fragment, operation, MAX_STRING_BYTES)
 }
 
@@ -90,7 +92,11 @@ fn bounded_replace_all(value: &str, from: &str, to: &str) -> Result<String, Runt
         for character in value.chars() {
             append_bounded(&mut output, to, "replace_all")?;
             let mut encoded = [0_u8; 4];
-            append_bounded(&mut output, character.encode_utf8(&mut encoded), "replace_all")?;
+            append_bounded(
+                &mut output,
+                character.encode_utf8(&mut encoded),
+                "replace_all",
+            )?;
         }
         append_bounded(&mut output, to, "replace_all")?;
         return Ok(output);
@@ -376,11 +382,8 @@ fn format_integer(value: i64, spec: FormatSpec) -> Result<String, RuntimeError> 
             )));
         }
 
-        let text = (value as u32)
-            .try_into()
-            .ok()
-            .and_then(char::from_u32)
-            .map(|c| c.to_string())
+        let text = char::from_u32(value as u32)
+            .map(|character| character.to_string())
             .ok_or_else(|| format_error("valeur Unicode invalide"))?;
 
         if spec.sign.is_some() || spec.alternate || spec.zero || spec.grouping.is_some() {
@@ -1008,7 +1011,9 @@ pub fn native_replace(args: &[Value]) -> Result<Value, RuntimeError> {
     let from = expect_string(&args[1])?;
     let to = expect_string(&args[2])?;
 
-    Ok(Value::new_string(bounded_replace_first(&value, &from, &to)?))
+    Ok(Value::new_string(bounded_replace_first(
+        &value, &from, &to,
+    )?))
 }
 
 pub fn native_split(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -1021,10 +1026,16 @@ pub fn native_split(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let value = expect_string(&args[0])?;
     let separator = expect_string(&args[1])?;
-    Ok(Value::new_array(split_bounded(&value, &separator, 100_000)?))
+    Ok(Value::new_array(split_bounded(
+        &value, &separator, 100_000,
+    )?))
 }
 
-fn split_bounded(value: &str, separator: &str, max_parts: usize) -> Result<Vec<Value>, RuntimeError> {
+fn split_bounded(
+    value: &str,
+    separator: &str,
+    max_parts: usize,
+) -> Result<Vec<Value>, RuntimeError> {
     let mut elements = Vec::new();
     for part in value.split(separator) {
         if elements.len() >= max_parts {
@@ -1044,8 +1055,16 @@ fn split_bounded(value: &str, separator: &str, max_parts: usize) -> Result<Vec<V
 //                       STRING METHODS
 // ============================================================
 
-/// `size()` : nombre de CARACTÈRES Unicode (pas d'octets UTF-8) :
-/// `"é".size()` et `"😀".size()` valent 1.
+/// `str.size()` renvoie le nombre de valeurs Unicode scalaires parcourues par
+/// l'itérateur de caractères de Rust (`str::chars`). Ce n'est ni le nombre
+/// d'octets UTF-8 (`byte_size()`), ni le nombre de graphèmes perçus par
+/// l'utilisateur : un caractère visuellement composé peut contenir plusieurs
+/// valeurs scalaires.
+///
+/// Exemples :
+/// - `"é".size()` vaut `1` (forme Unicode précomposée).
+/// - `"é".size()` vaut `2` (`e` suivi d'un accent combinant).
+/// - `"😀".size()` vaut `1`, mais sa taille UTF-8 vaut `4` octets.
 pub fn native_size(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
         return Err(RuntimeError::WrongArgumentCount {
@@ -1091,10 +1110,28 @@ pub fn native_get(args: &[Value]) -> Result<Value, RuntimeError> {
         .ok_or(RuntimeError::IndexOutOfBounds)
 }
 
-/// `byte_at(index)` lit l'octet UTF-8 brut à la position indiquée et
-/// renvoie sa valeur numérique comprise entre 0 et 255. Contrairement à
-/// `get()` / `str[index]`, l'index est donc un index d'octet et non de
-/// caractère Unicode.
+/// `to_bytes()` renvoie les octets UTF-8 exacts dans une valeur `Bytes` immuable.
+pub fn native_to_bytes(args: &[Value]) -> Result<Value, RuntimeError> {
+    if args.len() != 1 {
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 1,
+            found: args.len(),
+        });
+    }
+
+    let value = expect_string(&args[0])?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(value.len())
+        .map_err(|_| RuntimeError::AllocationFailed {
+            operation: "UTF-8 bytes",
+        })?;
+    bytes.extend_from_slice(value.as_bytes());
+    Ok(Value::new_bytes(bytes))
+}
+
+/// `byte_at(index)` lit l'octet UTF-8 brut (0 à 255), contrairement à
+/// `get()` / `str[index]` qui indexent les caractères Unicode.
 pub fn native_byte_at(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 2 {
         return Err(RuntimeError::WrongArgumentCount {
@@ -1291,7 +1328,7 @@ pub fn native_join(args: &[Value]) -> Result<Value, RuntimeError> {
             let object = handle.borrow();
 
             match &*object {
-                crate::runtime::object::Object::Array(values) => values.clone(),
+                crate::runtime::object::Object::List(values) => values.clone(),
                 crate::runtime::object::Object::Tuple(values) => values.clone(),
 
                 _ => return Err(RuntimeError::TypeError),
@@ -1471,6 +1508,8 @@ pub fn dispatch_method(name: &str, args: &[Value]) -> Result<Option<Value>, Runt
         "get" => Some(native_get(args)?),
 
         "byte_at" => Some(native_byte_at(args)?),
+
+        "to_bytes" => Some(native_to_bytes(args)?),
 
         "contains" => Some(native_contains_method(args)?),
 

@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 /// Construit un canal coopératif. Sans argument, le canal est non borné.
 /// Avec un entier strictement positif, il est borné à cette capacité.
@@ -28,4 +26,3 @@ pub fn native_channel(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("channel".into(), Value::NativeFunction(native_channel));
 }
-

@@ -8,9 +8,7 @@ use std::fs;
 use std::io::{self, Read as IoRead, Seek as IoSeek, SeekFrom as IoSeekFrom, Write as IoWrite};
 use std::path::Path;
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::object::Object, runtime::value::Value};
 
 const MAX_FILE_READ_SIZE: usize = 16 * 1024 * 1024;
 const MAX_FILE_LINES: usize = 1_000_000;
@@ -45,10 +43,7 @@ fn read_bounded<R: IoRead>(reader: &mut R, limit: usize) -> io::Result<Vec<u8>> 
         }
 
         output.try_reserve(count).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::Other,
-                format!("cannot reserve file read buffer: {error}"),
-            )
+            io::Error::other(format!("cannot reserve file read buffer: {error}"))
         })?;
         output.extend_from_slice(&chunk[..count]);
     }
@@ -56,8 +51,7 @@ fn read_bounded<R: IoRead>(reader: &mut R, limit: usize) -> io::Result<Vec<u8>> 
 
 fn read_file_bounded(path: &str, operation: &str) -> Result<Vec<u8>, RuntimeError> {
     let mut file = fs::File::open(path).map_err(|error| io_error(operation, path, error))?;
-    read_bounded(&mut file, MAX_FILE_READ_SIZE)
-        .map_err(|error| io_error(operation, path, error))
+    read_bounded(&mut file, MAX_FILE_READ_SIZE).map_err(|error| io_error(operation, path, error))
 }
 
 fn read_file_text(path: &str, operation: &str) -> Result<String, RuntimeError> {
@@ -102,8 +96,7 @@ fn push_directory_entry(
     total_name_bytes: &mut usize,
     path: &str,
 ) -> Result<(), RuntimeError> {
-    let updated_total =
-        checked_directory_name_total(entries.len(), *total_name_bytes, name.len())?;
+    let updated_total = checked_directory_name_total(entries.len(), *total_name_bytes, name.len())?;
 
     if entries.len() == entries.capacity() {
         entries.try_reserve(1).map_err(|error| {
@@ -136,7 +129,7 @@ fn expect_byte_list(value: &Value) -> Result<Vec<u8>, RuntimeError> {
     };
 
     let object = handle.borrow();
-    let (Object::Array(elements) | Object::Tuple(elements)) = &*object else {
+    let (Object::List(elements) | Object::Tuple(elements)) = &*object else {
         return Err(RuntimeError::TypeError);
     };
 
@@ -164,7 +157,11 @@ fn bytes_value(bytes: Vec<u8>) -> Result<Value, RuntimeError> {
     values.try_reserve_exact(bytes.len()).map_err(|error| {
         RuntimeError::ModuleError(format!("file: cannot allocate byte list: {error}"))
     })?;
-    values.extend(bytes.into_iter().map(|byte| Value::Integer(i64::from(byte))));
+    values.extend(
+        bytes
+            .into_iter()
+            .map(|byte| Value::Integer(i64::from(byte))),
+    );
     Ok(Value::new_array(values))
 }
 
@@ -205,7 +202,11 @@ pub fn native_file_read_lines(args: &[Value]) -> Result<Value, RuntimeError> {
             "file.read_lines: {path}: cannot allocate line list: {error}"
         ))
     })?;
-    lines.extend(content.lines().map(|line| Value::new_string(line.to_string())));
+    lines.extend(
+        content
+            .lines()
+            .map(|line| Value::new_string(line.to_string())),
+    );
 
     Ok(Value::new_array(lines))
 }
@@ -388,8 +389,8 @@ pub fn native_file_metadata(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let path = expect_string(&args[0])?;
-    let metadata = fs::symlink_metadata(&path)
-        .map_err(|error| io_error("metadata", &path, error))?;
+    let metadata =
+        fs::symlink_metadata(&path).map_err(|error| io_error("metadata", &path, error))?;
 
     let size = i64::try_from(metadata.len()).map_err(|_| {
         RuntimeError::ModuleError(format!(
@@ -405,7 +406,10 @@ pub fn native_file_metadata(args: &[Value]) -> Result<Value, RuntimeError> {
             "is_symlink".to_string(),
             Value::Boolean(metadata.file_type().is_symlink()),
         ),
-        ("readonly".to_string(), Value::Boolean(metadata.permissions().readonly())),
+        (
+            "readonly".to_string(),
+            Value::Boolean(metadata.permissions().readonly()),
+        ),
     ]))
 }
 
@@ -484,7 +488,7 @@ pub fn native_file_read_dir(args: &[Value]) -> Result<Value, RuntimeError> {
         push_directory_entry(&mut entries, &name, &mut total_name_bytes, &path)?;
     }
 
-    entries.sort_by(|left, right| left.to_string().cmp(&right.to_string()));
+    entries.sort_by_key(|entry| entry.to_string());
 
     Ok(Value::new_array(entries))
 }
@@ -541,39 +545,71 @@ fn closed_file_error(operation: &str, path: &Path) -> RuntimeError {
 
 pub fn native_io_file_open(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 1, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 1,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let file = fs::File::open(&path).map_err(|error| io_error("open", &path, error))?;
     Ok(Value::new_file(crate::runtime::file::FileState::new(
-        path.into(), file, true, false, false,
+        path.into(),
+        file,
+        true,
+        false,
+        false,
     )))
 }
 
 pub fn native_io_file_create(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 1, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 1,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let file = fs::File::create(&path).map_err(|error| io_error("create", &path, error))?;
     Ok(Value::new_file(crate::runtime::file::FileState::new(
-        path.into(), file, false, true, false,
+        path.into(),
+        file,
+        false,
+        true,
+        false,
     )))
 }
 
 pub fn native_io_open_options(args: &[Value]) -> Result<Value, RuntimeError> {
     if !args.is_empty() {
-        return Err(RuntimeError::WrongArgumentCount { expected: 0, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 0,
+            found: args.len(),
+        });
     }
-    Ok(Value::new_open_options(crate::runtime::file::OpenOptionsState::new()))
+    Ok(Value::new_open_options(
+        crate::runtime::file::OpenOptionsState::new(),
+    ))
 }
 
 /// Dispatch des méthodes d'un handle File. `args[0]` est le receveur.
 pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value>, RuntimeError> {
     const METHODS: &[&str] = &[
-        "read", "read_to_end", "read_to_string", "write", "write_all", "flush",
-        "seek", "stream_position", "set_len", "sync_all", "sync_data", "metadata",
-        "try_clone", "close", "is_closed", "path",
+        "read",
+        "read_to_end",
+        "read_to_string",
+        "write",
+        "write_all",
+        "flush",
+        "seek",
+        "stream_position",
+        "set_len",
+        "sync_all",
+        "sync_data",
+        "metadata",
+        "try_clone",
+        "close",
+        "is_closed",
+        "path",
     ];
     if !METHODS.contains(&method) {
         return Ok(None);
@@ -589,7 +625,9 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
     }
     if method == "path" {
         method_arity(args, 0)?;
-        return Ok(Some(Value::new_string(state.borrow().path.to_string_lossy().into_owned())));
+        return Ok(Some(Value::new_string(
+            state.borrow().path.to_string_lossy().into_owned(),
+        )));
     }
     if method == "close" {
         method_arity(args, 0)?;
@@ -598,9 +636,10 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
     }
     if method == "try_clone" {
         method_arity(args, 0)?;
-        let clone = state.borrow().try_clone().map_err(|error| {
-            handle_io_error("try_clone", &state.borrow().path, error)
-        })?;
+        let clone = state
+            .borrow()
+            .try_clone()
+            .map_err(|error| handle_io_error("try_clone", &state.borrow().path, error))?;
         return Ok(Some(Value::new_file(clone)));
     }
 
@@ -608,7 +647,9 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
         "read" => {
             method_arity(args, 1)?;
             let requested = match args[1] {
-                Value::Integer(value) if value >= 0 => usize::try_from(value).map_err(|_| RuntimeError::TypeError)?,
+                Value::Integer(value) if value >= 0 => {
+                    usize::try_from(value).map_err(|_| RuntimeError::TypeError)?
+                }
                 _ => return Err(RuntimeError::TypeError),
             };
             if requested > MAX_READ_CHUNK {
@@ -619,11 +660,15 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             let mut state = state.borrow_mut();
             if !state.readable {
                 return Err(RuntimeError::ModuleError(format!(
-                    "io.File.read: {}: file was not opened for reading", state.path.display()
+                    "io.File.read: {}: file was not opened for reading",
+                    state.path.display()
                 )));
             }
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error("read", &path))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error("read", &path))?;
             let mut buffer = Vec::new();
             buffer.try_reserve_exact(requested).map_err(|error| {
                 RuntimeError::ModuleError(format!(
@@ -632,7 +677,9 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
                 ))
             })?;
             buffer.resize(requested, 0);
-            let count = file.read(&mut buffer).map_err(|error| handle_io_error("read", &path, error))?;
+            let count = file
+                .read(&mut buffer)
+                .map_err(|error| handle_io_error("read", &path, error))?;
             buffer.truncate(count);
             Ok(Some(bytes_value(buffer)?))
         }
@@ -641,11 +688,15 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             let mut state = state.borrow_mut();
             if !state.readable {
                 return Err(RuntimeError::ModuleError(format!(
-                    "io.File.read_to_end: {}: file was not opened for reading", state.path.display()
+                    "io.File.read_to_end: {}: file was not opened for reading",
+                    state.path.display()
                 )));
             }
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error("read_to_end", &path))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error("read_to_end", &path))?;
             let buffer = read_bounded(file, MAX_READ_CHUNK)
                 .map_err(|error| handle_io_error("read_to_end", &path, error))?;
             Ok(Some(bytes_value(buffer)?))
@@ -655,11 +706,15 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             let mut state = state.borrow_mut();
             if !state.readable {
                 return Err(RuntimeError::ModuleError(format!(
-                    "io.File.read_to_string: {}: file was not opened for reading", state.path.display()
+                    "io.File.read_to_string: {}: file was not opened for reading",
+                    state.path.display()
                 )));
             }
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error("read_to_string", &path))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error("read_to_string", &path))?;
             let bytes = read_bounded(file, MAX_READ_CHUNK)
                 .map_err(|error| handle_io_error("read_to_string", &path, error))?;
             let buffer = String::from_utf8(bytes).map_err(|error| {
@@ -681,17 +736,24 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             let mut state = state.borrow_mut();
             if !state.writable {
                 return Err(RuntimeError::ModuleError(format!(
-                    "io.File.{method}: {}: file was not opened for writing", state.path.display()
+                    "io.File.{method}: {}: file was not opened for writing",
+                    state.path.display()
                 )));
             }
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error(method, &path))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error(method, &path))?;
             if method == "write" {
-                let count = file.write(&bytes).map_err(|error| handle_io_error(method, &path, error))?;
+                let count = file
+                    .write(&bytes)
+                    .map_err(|error| handle_io_error(method, &path, error))?;
                 let count = i64::try_from(count).map_err(|_| RuntimeError::NativeError)?;
                 Ok(Some(Value::Integer(count)))
             } else {
-                file.write_all(&bytes).map_err(|error| handle_io_error(method, &path, error))?;
+                file.write_all(&bytes)
+                    .map_err(|error| handle_io_error(method, &path, error))?;
                 Ok(Some(Value::None))
             }
         }
@@ -699,7 +761,10 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             method_arity(args, 0)?;
             let mut state = state.borrow_mut();
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error(method, &path))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error(method, &path))?;
             let result = match method {
                 "flush" => file.flush(),
                 "sync_all" => file.sync_all(),
@@ -716,8 +781,11 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             };
             let origin = match &args[2] {
                 Value::Object(handle) => match &*handle.borrow() {
-                    Object::EnumVariant { enum_name, variant_name, .. }
-                        if enum_name == "SeekFrom" => variant_name.clone(),
+                    Object::EnumVariant {
+                        enum_name,
+                        variant_name,
+                        ..
+                    } if enum_name == "SeekFrom" => variant_name.clone(),
                     Object::String(value) => value.clone(),
                     _ => return Err(RuntimeError::TypeError),
                 },
@@ -725,60 +793,97 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
             };
             let seek_from = match origin.as_str() {
                 "Start" | "start" => IoSeekFrom::Start(u64::try_from(offset).map_err(|_| {
-                    RuntimeError::ModuleError("io.File.seek: start offset must be non-negative".into())
+                    RuntimeError::ModuleError(
+                        "io.File.seek: start offset must be non-negative".into(),
+                    )
                 })?),
                 "Current" | "current" => IoSeekFrom::Current(offset),
                 "End" | "end" => IoSeekFrom::End(offset),
                 _ => return Err(RuntimeError::ModuleError(
-                    "io.File.seek: origin must be SeekFrom.Start, SeekFrom.Current or SeekFrom.End".into()
+                    "io.File.seek: origin must be SeekFrom.Start, SeekFrom.Current or SeekFrom.End"
+                        .into(),
                 )),
             };
             let mut state = state.borrow_mut();
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error("seek", &path))?;
-            let position = file.seek(seek_from).map_err(|error| handle_io_error("seek", &path, error))?;
-            let position = i64::try_from(position).map_err(|_| RuntimeError::ModuleError(
-                "io.File.seek: position exceeds Kastel integer range".into()
-            ))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error("seek", &path))?;
+            let position = file
+                .seek(seek_from)
+                .map_err(|error| handle_io_error("seek", &path, error))?;
+            let position = i64::try_from(position).map_err(|_| {
+                RuntimeError::ModuleError(
+                    "io.File.seek: position exceeds Kastel integer range".into(),
+                )
+            })?;
             Ok(Some(Value::Integer(position)))
         }
         "stream_position" => {
             method_arity(args, 0)?;
             let mut state = state.borrow_mut();
             let path = state.path.clone();
-            let file = state.file.as_mut().ok_or_else(|| closed_file_error("stream_position", &path))?;
-            let position = file.stream_position().map_err(|error| handle_io_error("stream_position", &path, error))?;
-            let position = i64::try_from(position).map_err(|_| RuntimeError::ModuleError(
-                "io.File.stream_position: position exceeds Kastel integer range".into()
-            ))?;
+            let file = state
+                .file
+                .as_mut()
+                .ok_or_else(|| closed_file_error("stream_position", &path))?;
+            let position = file
+                .stream_position()
+                .map_err(|error| handle_io_error("stream_position", &path, error))?;
+            let position = i64::try_from(position).map_err(|_| {
+                RuntimeError::ModuleError(
+                    "io.File.stream_position: position exceeds Kastel integer range".into(),
+                )
+            })?;
             Ok(Some(Value::Integer(position)))
         }
         "set_len" => {
             method_arity(args, 1)?;
             let length = match args[1] {
-                Value::Integer(value) if value >= 0 => u64::try_from(value).map_err(|_| RuntimeError::TypeError)?,
-                _ => return Err(RuntimeError::ModuleError("io.File.set_len: length must be non-negative".into())),
+                Value::Integer(value) if value >= 0 => {
+                    u64::try_from(value).map_err(|_| RuntimeError::TypeError)?
+                }
+                _ => {
+                    return Err(RuntimeError::ModuleError(
+                        "io.File.set_len: length must be non-negative".into(),
+                    ));
+                }
             };
             let state = state.borrow();
             let path = state.path.clone();
-            let file = state.file.as_ref().ok_or_else(|| closed_file_error("set_len", &path))?;
-            file.set_len(length).map_err(|error| handle_io_error("set_len", &path, error))?;
+            let file = state
+                .file
+                .as_ref()
+                .ok_or_else(|| closed_file_error("set_len", &path))?;
+            file.set_len(length)
+                .map_err(|error| handle_io_error("set_len", &path, error))?;
             Ok(Some(Value::None))
         }
         "metadata" => {
             method_arity(args, 0)?;
             let state = state.borrow();
             let path = state.path.clone();
-            let file = state.file.as_ref().ok_or_else(|| closed_file_error("metadata", &path))?;
-            let metadata = file.metadata().map_err(|error| handle_io_error("metadata", &path, error))?;
-            let size = i64::try_from(metadata.len()).map_err(|_| RuntimeError::ModuleError(
-                "io.File.metadata: file size exceeds Kastel integer range".into()
-            ))?;
+            let file = state
+                .file
+                .as_ref()
+                .ok_or_else(|| closed_file_error("metadata", &path))?;
+            let metadata = file
+                .metadata()
+                .map_err(|error| handle_io_error("metadata", &path, error))?;
+            let size = i64::try_from(metadata.len()).map_err(|_| {
+                RuntimeError::ModuleError(
+                    "io.File.metadata: file size exceeds Kastel integer range".into(),
+                )
+            })?;
             Ok(Some(Value::new_record(vec![
                 ("size".into(), Value::Integer(size)),
                 ("is_file".into(), Value::Boolean(metadata.is_file())),
                 ("is_dir".into(), Value::Boolean(metadata.is_dir())),
-                ("readonly".into(), Value::Boolean(metadata.permissions().readonly())),
+                (
+                    "readonly".into(),
+                    Value::Boolean(metadata.permissions().readonly()),
+                ),
             ])))
         }
         _ => Ok(None),
@@ -786,8 +891,18 @@ pub fn dispatch_file_method(method: &str, args: &[Value]) -> Result<Option<Value
 }
 
 /// Dispatch des méthodes de configuration OpenOptions. `args[0]` est le receveur.
-pub fn dispatch_open_options_method(method: &str, args: &[Value]) -> Result<Option<Value>, RuntimeError> {
-    const FLAGS: &[&str] = &["read", "write", "append", "truncate", "create", "create_new"];
+pub fn dispatch_open_options_method(
+    method: &str,
+    args: &[Value],
+) -> Result<Option<Value>, RuntimeError> {
+    const FLAGS: &[&str] = &[
+        "read",
+        "write",
+        "append",
+        "truncate",
+        "create",
+        "create_new",
+    ];
     if !FLAGS.contains(&method) && method != "open" {
         return Ok(None);
     }
@@ -798,7 +913,9 @@ pub fn dispatch_open_options_method(method: &str, args: &[Value]) -> Result<Opti
     if method == "open" {
         method_arity(args, 1)?;
         let path = expect_string(&args[1])?;
-        let opened = state.borrow().open(Path::new(&path))
+        let opened = state
+            .borrow()
+            .open(Path::new(&path))
             .map_err(|error| io_error("open_options.open", &path, error))?;
         return Ok(Some(Value::new_file(opened)));
     }
@@ -870,10 +987,17 @@ mod tests {
     #[test]
     fn byte_value_conversion_reserves_output_and_preserves_contents() {
         let result = bytes_value(vec![0, 1, 255]).unwrap();
-        let Value::Object(handle) = result else { panic!("byte list must be an array") };
+        let Value::Object(handle) = result else {
+            panic!("byte list must be an array")
+        };
         let object = handle.borrow();
-        let Object::Array(values) = &*object else { panic!("byte list must be an array") };
-        assert_eq!(values, &vec![Value::Integer(0), Value::Integer(1), Value::Integer(255)]);
+        let Object::List(values) = &*object else {
+            panic!("byte list must be an array")
+        };
+        assert_eq!(
+            values,
+            &vec![Value::Integer(0), Value::Integer(1), Value::Integer(255)]
+        );
     }
 
     #[test]
@@ -882,21 +1006,21 @@ mod tests {
         let path_value = string(path.to_string_lossy().as_ref());
 
         assert!(!matches!(
-            native_file_exists(&[path_value.clone()]).unwrap(),
+            native_file_exists(std::slice::from_ref(&path_value)).unwrap(),
             Value::Boolean(true)
         ));
 
         native_file_write(&[path_value.clone(), string("a\nb")]).unwrap();
         assert_eq!(
-            native_file_read(&[path_value.clone()]).unwrap(),
+            native_file_read(std::slice::from_ref(&path_value)).unwrap(),
             string("a\nb")
         );
 
-        let lines = native_file_read_lines(&[path_value.clone()]).unwrap();
+        let lines = native_file_read_lines(std::slice::from_ref(&path_value)).unwrap();
         let Value::Object(handle) = lines else {
             panic!("file_read_lines() must return an array")
         };
-        let Object::Array(items) = &*handle.borrow() else {
+        let Object::List(items) = &*handle.borrow() else {
             panic!("file_read_lines() must return an array")
         };
         assert_eq!(items.len(), 2);
@@ -904,21 +1028,27 @@ mod tests {
         assert_eq!(items[1], string("b"));
 
         assert!(matches!(
-            native_file_exists(&[path_value.clone()]).unwrap(),
+            native_file_exists(std::slice::from_ref(&path_value)).unwrap(),
             Value::Boolean(true)
         ));
-        assert_eq!(native_file_size(&[path_value.clone()]).unwrap(), Value::Integer(3));
+        assert_eq!(
+            native_file_size(std::slice::from_ref(&path_value)).unwrap(),
+            Value::Integer(3)
+        );
 
         native_file_append(&[path_value.clone(), string("\nc")]).unwrap();
         assert_eq!(
-            native_file_read(&[path_value.clone()]).unwrap(),
+            native_file_read(std::slice::from_ref(&path_value)).unwrap(),
             string("a\nb\nc")
         );
-        assert_eq!(native_file_size(&[path_value.clone()]).unwrap(), Value::Integer(5));
+        assert_eq!(
+            native_file_size(std::slice::from_ref(&path_value)).unwrap(),
+            Value::Integer(5)
+        );
 
-        native_file_delete(&[path_value.clone()]).unwrap();
+        native_file_delete(std::slice::from_ref(&path_value)).unwrap();
         assert!(!matches!(
-            native_file_exists(&[path_value.clone()]).unwrap(),
+            native_file_exists(std::slice::from_ref(&path_value)).unwrap(),
             Value::Boolean(true)
         ));
     }
@@ -931,7 +1061,7 @@ mod tests {
 
         native_file_write_bytes(&[path_value.clone(), expected.clone()]).unwrap();
         assert_eq!(
-            native_file_read_bytes(&[path_value.clone()]).unwrap(),
+            native_file_read_bytes(std::slice::from_ref(&path_value)).unwrap(),
             expected
         );
 
@@ -952,23 +1082,25 @@ mod tests {
         let copied_value = string(copied.to_string_lossy().as_ref());
         let renamed_value = string(renamed.to_string_lossy().as_ref());
 
-        native_file_create_dir_all(&[nested_value.clone()]).unwrap();
+        native_file_create_dir_all(std::slice::from_ref(&nested_value)).unwrap();
         native_file_write(&[file_value.clone(), string("hello")]).unwrap();
 
-        let metadata = native_file_metadata(&[file_value.clone()]).unwrap();
+        let metadata = native_file_metadata(std::slice::from_ref(&file_value)).unwrap();
         let Value::Object(handle) = metadata else {
             panic!("metadata() must return a record")
         };
         let Object::Record(fields) = &*handle.borrow() else {
             panic!("metadata() must return a record")
         };
-        assert!(fields.iter().any(|(name, value)| {
-            name == "is_file" && value == &Value::Boolean(true)
-        }));
+        assert!(
+            fields
+                .iter()
+                .any(|(name, value)| { name == "is_file" && value == &Value::Boolean(true) })
+        );
 
         native_file_copy(&[file_value.clone(), copied_value.clone()]).unwrap();
         assert!(matches!(
-            native_file_exists(&[copied_value.clone()]).unwrap(),
+            native_file_exists(std::slice::from_ref(&copied_value)).unwrap(),
             Value::Boolean(true)
         ));
 
@@ -982,7 +1114,7 @@ mod tests {
         let Value::Object(handle) = entries else {
             panic!("read_dir() must return an array")
         };
-        let Object::Array(entries) = &*handle.borrow() else {
+        let Object::List(entries) = &*handle.borrow() else {
             panic!("read_dir() must return an array")
         };
         assert_eq!(entries.len(), 2);
@@ -1003,7 +1135,10 @@ mod tests {
     fn file_operations_enforce_argument_types_and_arities() {
         assert!(matches!(
             native_file_read(&[]),
-            Err(RuntimeError::WrongArgumentCount { expected: 1, found: 0 })
+            Err(RuntimeError::WrongArgumentCount {
+                expected: 1,
+                found: 0
+            })
         ));
         assert!(matches!(
             native_file_write(&[Value::Integer(1), string("x")]),
@@ -1015,7 +1150,10 @@ mod tests {
         ));
         assert!(matches!(
             native_file_append(&[string("x")]),
-            Err(RuntimeError::WrongArgumentCount { expected: 2, found: 1 })
+            Err(RuntimeError::WrongArgumentCount {
+                expected: 2,
+                found: 1
+            })
         ));
     }
 }
@@ -1040,7 +1178,11 @@ mod handle_tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock should be after UNIX_EPOCH")
             .as_nanos();
-        std::env::temp_dir().join(format!("kastel_io_handle_{}_{}.bin", std::process::id(), stamp))
+        std::env::temp_dir().join(format!(
+            "kastel_io_handle_{}_{}.bin",
+            std::process::id(),
+            stamp
+        ))
     }
 
     #[test]
@@ -1055,49 +1197,63 @@ mod handle_tests {
             ("create", true),
             ("truncate", true),
         ] {
-            let updated = dispatch_open_options_method(
-                flag,
-                &[options.clone(), Value::Boolean(enabled)],
-            )
-            .unwrap()
-            .expect("OpenOptions flag method should exist");
+            let updated =
+                dispatch_open_options_method(flag, &[options.clone(), Value::Boolean(enabled)])
+                    .unwrap()
+                    .expect("OpenOptions flag method should exist");
             assert_eq!(updated, options);
         }
 
         let file = dispatch_open_options_method("open", &[options, string(&path_text)])
             .unwrap()
             .expect("OpenOptions.open should exist");
-        assert!(matches!(&file, Value::Object(handle) if matches!(&*handle.borrow(), Object::File(_))));
+        assert!(
+            matches!(&file, Value::Object(handle) if matches!(&*handle.borrow(), Object::File(_)))
+        );
 
         assert_eq!(
             dispatch_file_method("write_all", &[file.clone(), string("hello")]).unwrap(),
             Some(Value::None)
         );
         assert_eq!(
-            dispatch_file_method("seek", &[file.clone(), Value::Integer(0), seek_origin("Start")]).unwrap(),
+            dispatch_file_method(
+                "seek",
+                &[file.clone(), Value::Integer(0), seek_origin("Start")]
+            )
+            .unwrap(),
             Some(Value::Integer(0))
         );
         assert_eq!(
-            dispatch_file_method("read_to_string", &[file.clone()]).unwrap(),
+            dispatch_file_method("read_to_string", std::slice::from_ref(&file)).unwrap(),
             Some(string("hello"))
         );
 
-        let cloned = dispatch_file_method("try_clone", &[file.clone()])
+        let cloned = dispatch_file_method("try_clone", std::slice::from_ref(&file))
             .unwrap()
             .expect("File.try_clone should exist");
         assert_eq!(
-            dispatch_file_method("is_closed", &[cloned.clone()]).unwrap(),
+            dispatch_file_method("is_closed", std::slice::from_ref(&cloned)).unwrap(),
             Some(Value::Boolean(false))
         );
-        let metadata = dispatch_file_method("metadata", &[file.clone()]).unwrap().unwrap();
-        let Value::Object(record) = metadata else { panic!("metadata must be a record") };
+        let metadata = dispatch_file_method("metadata", std::slice::from_ref(&file))
+            .unwrap()
+            .unwrap();
+        let Value::Object(record) = metadata else {
+            panic!("metadata must be a record")
+        };
         let record_ref = record.borrow();
-        let Object::Record(fields) = &*record_ref else { panic!("metadata must be a record") };
-        assert!(fields.iter().any(|(name, value)| name == "size" && *value == Value::Integer(5)));
+        let Object::Record(fields) = &*record_ref else {
+            panic!("metadata must be a record")
+        };
+        assert!(
+            fields
+                .iter()
+                .any(|(name, value)| name == "size" && *value == Value::Integer(5))
+        );
 
-        dispatch_file_method("close", &[file.clone()]).unwrap();
+        dispatch_file_method("close", std::slice::from_ref(&file)).unwrap();
         assert_eq!(
-            dispatch_file_method("is_closed", &[file.clone()]).unwrap(),
+            dispatch_file_method("is_closed", std::slice::from_ref(&file)).unwrap(),
             Some(Value::Boolean(true))
         );
         assert!(dispatch_file_method("read_to_string", &[file]).is_err());
@@ -1111,8 +1267,20 @@ mod handle_tests {
         let path = temporary_path();
         let created = native_io_file_create(&[string(path.to_string_lossy().as_ref())]).unwrap();
         assert!(dispatch_file_method("read", &[created.clone(), Value::Integer(-1)]).is_err());
-        assert!(dispatch_file_method("seek", &[created.clone(), Value::Integer(0), string("unknown")]).is_err());
-        assert!(dispatch_open_options_method("read", &[native_io_open_options(&[]).unwrap(), Value::Integer(1)]).is_err());
+        assert!(
+            dispatch_file_method(
+                "seek",
+                &[created.clone(), Value::Integer(0), string("unknown")]
+            )
+            .is_err()
+        );
+        assert!(
+            dispatch_open_options_method(
+                "read",
+                &[native_io_open_options(&[]).unwrap(), Value::Integer(1)]
+            )
+            .is_err()
+        );
         dispatch_file_method("close", &[created]).unwrap();
         fs::remove_file(path).unwrap();
     }

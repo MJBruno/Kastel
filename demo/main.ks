@@ -1,15 +1,24 @@
-from std.io import {
-    buf_reader,
-    buf_writer,
-    SeekFrom
+async func churn(n) -> int {
+    let i = 0;
+    let keep = [];
+    while i < n {
+        let tmp = [i, i + 1, i + 2];
+        if i % 100 == 0 {
+            keep.add(tmp);
+        }
+        i = i + 1;
+        if i % 50 == 0 {
+            yield();
+        }
+    }
+    return keep.size();
 }
 
-let reader = buf_reader("journal.txt")
-let line = reader.read_line()
-reader.seek(0, SeekFrom.Start)
-reader.close()
+func main_work() -> int {
+    let local = [10, 20, 30];
+    let t = churn(20000);
+    let r = await t;
+    return local[0] + local[1] + local[2] + r;
+}
 
-let writer = buf_writer("rapport.txt")
-writer.write_all("Rapport Kastel\n")
-writer.flush()
-writer.close()
+let result = main_work();

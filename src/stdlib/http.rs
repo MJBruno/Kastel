@@ -63,9 +63,7 @@ fn parse_url(value: &Value) -> Result<ParsedUrl, RuntimeError> {
         return Err(http_module_error("URL must start with http://"));
     };
 
-    let authority_end = rest
-        .find(|character| character == '/' || character == '?' || character == '#')
-        .unwrap_or(rest.len());
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let suffix = &rest[authority_end..];
 
@@ -281,7 +279,7 @@ fn expect_body(value: &Value) -> Result<Vec<u8>, RuntimeError> {
                     body.extend_from_slice(text.as_bytes());
                     Ok(body)
                 }
-                Object::Array(elements) | Object::Tuple(elements) => {
+                Object::List(elements) | Object::Tuple(elements) => {
                     if elements.len() > MAX_BODY {
                         return Err(http_module_error("request body exceeds 16 MiB"));
                     }
@@ -421,9 +419,7 @@ fn validate_request_header_block(
         }
         if name.eq_ignore_ascii_case("host") {
             if seen_host {
-                return Err(http_module_error(
-                    "duplicate Host headers are not allowed",
-                ));
+                return Err(http_module_error("duplicate Host headers are not allowed"));
             }
             seen_host = true;
         }
@@ -579,9 +575,11 @@ fn trim_http_line(mut line: Vec<u8>) -> Vec<u8> {
     line
 }
 
+type ParsedResponseHeaders = (String, i64, String, Vec<(String, String)>);
+
 fn read_response_headers(
     reader: &mut BufReader<TcpStream>,
-) -> Result<(String, i64, String, Vec<(String, String)>), RuntimeError> {
+) -> Result<ParsedResponseHeaders, RuntimeError> {
     let mut informational_responses = 0usize;
 
     loop {
@@ -982,7 +980,10 @@ mod tests {
             read_header_line(&mut reader, &mut header_size),
             Err(RuntimeError::ModuleError(_))
         ));
-        assert_eq!(header_size, 0, "le bloc ne doit pas être validé après une ligne excessive");
+        assert_eq!(
+            header_size, 0,
+            "le bloc ne doit pas être validé après une ligne excessive"
+        );
     }
 
     #[test]
@@ -1128,7 +1129,7 @@ mod tests {
         assert_eq!(field(&response, "version"), string("HTTP/1.1"));
         assert_eq!(field(&response, "reason"), string("OK"));
         assert!(
-            matches!(field(&response, "body"), Value::Object(handle) if matches!(&*handle.borrow(), Object::Array(items) if items.len() == 5))
+            matches!(field(&response, "body"), Value::Object(handle) if matches!(&*handle.borrow(), Object::List(items) if items.len() == 5))
         );
 
         let header_value = field(&response, "headers");
@@ -1197,7 +1198,7 @@ mod tests {
         assert_eq!(field(&response, "reason"), string("Created"));
         match field(&response, "body") {
             Value::Object(handle) => match &*handle.borrow() {
-                Object::Array(items) => assert_eq!(
+                Object::List(items) => assert_eq!(
                     items,
                     &vec![
                         int(b'h' as i64),
@@ -1246,7 +1247,7 @@ mod tests {
             .expect("HEAD request");
 
         assert!(matches!(field(&response, "body"), Value::Object(handle)
-            if matches!(&*handle.borrow(), Object::Array(items) if items.is_empty())));
+            if matches!(&*handle.borrow(), Object::List(items) if items.is_empty())));
 
         server.join().expect("server thread");
     }

@@ -1,8 +1,6 @@
 //! Runtime support for `Option<T>`.
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 use std::collections::HashMap;
 
 pub fn native_some(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -18,4 +16,3 @@ pub fn native_some(args: &[Value]) -> Result<Value, RuntimeError> {
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("Some".into(), Value::NativeFunction(native_some));
 }
-

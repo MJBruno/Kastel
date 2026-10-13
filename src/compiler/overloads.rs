@@ -41,11 +41,15 @@ impl<T> Default for OverloadSet<T> {
 
 impl<T> OverloadSet<T> {
     pub(crate) fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     pub(crate) fn from_one(value: T) -> Self {
-        Self { entries: vec![value] }
+        Self {
+            entries: vec![value],
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -167,7 +171,14 @@ mod tests {
 
         assert!(set.iter().any(|entry| entry.overload_arity() == 1));
         assert!(set.iter().all(|entry| entry.overload_arity() != 2));
-        assert_eq!(set.iter().find(|entry| entry.overload_arity() == 3).unwrap().params.len(), 3);
+        assert_eq!(
+            set.iter()
+                .find(|entry| entry.overload_arity() == 3)
+                .unwrap()
+                .params
+                .len(),
+            3
+        );
     }
 
     #[test]

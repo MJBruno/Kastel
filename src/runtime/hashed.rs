@@ -51,11 +51,7 @@ struct HashIndex {
 impl HashIndex {
     /// Réserve le seau et son emplacement avant de modifier le conteneur.
     /// Si la réservation échoue, aucune entrée logique n'est ajoutée.
-    fn try_reserve_insert(
-        &mut self,
-        hash: u64,
-        additional: usize,
-    ) -> Result<(), RuntimeError> {
+    fn try_reserve_insert(&mut self, hash: u64, additional: usize) -> Result<(), RuntimeError> {
         if let Some(bucket) = self.buckets.get_mut(&hash) {
             return try_reserve_vec(bucket, additional, "index de hachage");
         }
@@ -139,8 +135,7 @@ impl DictEntries {
     /// Construit à partir de paires ; une clé répétée écrase la valeur
     /// précédente (la position de première insertion est conservée).
     pub fn from_pairs(pairs: Vec<(Value, Value)>) -> Self {
-        Self::try_from_pairs(pairs)
-            .expect("échec d'allocation lors de la construction du Dict")
+        Self::try_from_pairs(pairs).expect("échec d'allocation lors de la construction du Dict")
     }
 
     pub fn try_from_pairs(pairs: Vec<(Value, Value)>) -> Result<Self, RuntimeError> {
@@ -244,8 +239,7 @@ pub struct SetElements {
 impl SetElements {
     /// Construit en éliminant les doublons (le premier exemplaire est gardé).
     pub fn from_values(values: Vec<Value>) -> Self {
-        Self::try_from_values(values)
-            .expect("échec d'allocation lors de la construction du Set")
+        Self::try_from_values(values).expect("échec d'allocation lors de la construction du Set")
     }
 
     pub fn try_from_values(values: Vec<Value>) -> Result<Self, RuntimeError> {
@@ -267,8 +261,7 @@ impl SetElements {
     /// Construit à partir d'éléments que l'appelant garantit DÉJÀ uniques
     /// (sous-ensemble ou copie d'un ensemble existant).
     pub fn from_unique(values: Vec<Value>) -> Self {
-        Self::try_from_unique(values)
-            .expect("échec d'allocation lors de la construction du Set")
+        Self::try_from_unique(values).expect("échec d'allocation lors de la construction du Set")
     }
 
     pub fn try_from_unique(values: Vec<Value>) -> Result<Self, RuntimeError> {
@@ -412,6 +405,65 @@ mod tests {
         assert!(Value::equals(
             Value::new_tuple(vec![pair(1, 2), text("x")]),
             Value::new_tuple(vec![pair(1, 2), text("x")]),
+        ));
+    }
+
+    #[test]
+    fn ranges_options_and_results_have_consistent_hashes_and_equality() {
+        // Les bornes flottantes signées zéro sont égales et doivent partager
+        // le même hachage pour rester utilisables comme clés.
+        let range_negative_zero = Value::Range {
+            start: -0.0,
+            stop: 5.0,
+            step: 1.0,
+        };
+        let range_positive_zero = Value::Range {
+            start: 0.0,
+            stop: 5.0,
+            step: 1.0,
+        };
+        assert!(Value::equals(
+            range_negative_zero.clone(),
+            range_positive_zero.clone()
+        ));
+        assert_eq!(
+            range_negative_zero.key_hash(),
+            range_positive_zero.key_hash()
+        );
+
+        let ranges = Value::new_dict(vec![(range_negative_zero, text("range"))]);
+        assert_eq!(
+            ranges.dict_get(&range_positive_zero).unwrap().to_string(),
+            "range"
+        );
+
+        let none_option = Value::new_option(None);
+        assert!(Value::equals(Value::None, none_option.clone()));
+        assert_eq!(Value::None.key_hash(), none_option.key_hash());
+        let absent = Value::new_dict(vec![(Value::None, text("none"))]);
+        assert_eq!(absent.dict_get(&none_option).unwrap().to_string(), "none");
+
+        let some_a = Value::new_some(int(4));
+        let some_b = Value::new_some(int(4));
+        assert!(Value::equals(some_a.clone(), some_b.clone()));
+        assert_eq!(some_a.key_hash(), some_b.key_hash());
+        let options = Value::new_dict(vec![(some_a, text("some"))]);
+        assert_eq!(options.dict_get(&some_b).unwrap().to_string(), "some");
+
+        let ok_a = Value::new_ok(int(5));
+        let ok_b = Value::new_ok(int(5));
+        assert!(Value::equals(ok_a.clone(), ok_b.clone()));
+        assert_eq!(ok_a.key_hash(), ok_b.key_hash());
+        let results = Value::new_dict(vec![(ok_a, text("ok"))]);
+        assert_eq!(results.dict_get(&ok_b).unwrap().to_string(), "ok");
+
+        let err_a = Value::new_err(int(5));
+        let err_b = Value::new_err(int(5));
+        assert!(Value::equals(err_a.clone(), err_b.clone()));
+        assert_eq!(err_a.key_hash(), err_b.key_hash());
+        assert!(!Value::equals(
+            Value::new_ok(int(5)),
+            Value::new_err(int(5))
         ));
     }
 

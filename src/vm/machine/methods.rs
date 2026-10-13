@@ -7,7 +7,7 @@ use crate::{
     error::runtime_error::RuntimeError,
     frontend::ast::CONSTRUCTOR_NAME,
     runtime::{channel::ChannelState, gc_handle::Gc, object::Object, value::Value},
-    stdlib::{array, dict},
+    stdlib::{dict, list},
     vm::machine::scheduler::{MAIN_TASK_ID, PollOutcome, Scheduler},
 };
 
@@ -216,8 +216,7 @@ impl VirtualMachine {
                 continue;
             };
 
-            let Some(visible_arity) =
-                closure.function.arity.checked_sub(implicit_receiver_arity)
+            let Some(visible_arity) = closure.function.arity.checked_sub(implicit_receiver_arity)
             else {
                 continue;
             };
@@ -1002,7 +1001,7 @@ impl VirtualMachine {
                         Object::Instance { .. } => 0,
                         Object::Iterator(_) => 1,
                         Object::String(_) => 2,
-                        Object::Array(_) => 3,
+                        Object::List(_) => 3,
                         Object::Dict(_) => 4,
                         Object::Tuple(_) => 6,
                         Object::Module(_) => 7,
@@ -1027,6 +1026,7 @@ impl VirtualMachine {
                         Object::OpenOptions(_) => 26,
                         Object::BufReader(_) => 27,
                         Object::BufWriter(_) => 28,
+                        Object::Bytes(_) => 29,
                         _ => 5,
                     }
                 };
@@ -2399,7 +2399,8 @@ impl VirtualMachine {
                 }
 
                 if object_kind == 26 {
-                    let result = crate::stdlib::file::dispatch_open_options_method(&method_name, &args)?;
+                    let result =
+                        crate::stdlib::file::dispatch_open_options_method(&method_name, &args)?;
                     let Some(result) = result else {
                         return Err(RuntimeError::ObjectFieldNotFound {
                             name: method_name,
@@ -2411,7 +2412,10 @@ impl VirtualMachine {
                 }
 
                 if object_kind == 27 {
-                    let result = crate::stdlib::buffered_io::dispatch_buf_reader_method(&method_name, &args)?;
+                    let result = crate::stdlib::buffered_io::dispatch_buf_reader_method(
+                        &method_name,
+                        &args,
+                    )?;
                     let Some(result) = result else {
                         return Err(RuntimeError::ObjectFieldNotFound {
                             name: method_name,
@@ -2423,7 +2427,22 @@ impl VirtualMachine {
                 }
 
                 if object_kind == 28 {
-                    let result = crate::stdlib::buffered_io::dispatch_buf_writer_method(&method_name, &args)?;
+                    let result = crate::stdlib::buffered_io::dispatch_buf_writer_method(
+                        &method_name,
+                        &args,
+                    )?;
+                    let Some(result) = result else {
+                        return Err(RuntimeError::ObjectFieldNotFound {
+                            name: method_name,
+                            suggestion: None,
+                        });
+                    };
+                    self.push(result);
+                    return Ok(());
+                }
+
+                if object_kind == 29 {
+                    let result = crate::stdlib::bytes::dispatch_method(&method_name, &args)?;
                     let Some(result) = result else {
                         return Err(RuntimeError::ObjectFieldNotFound {
                             name: method_name,
@@ -2561,7 +2580,7 @@ impl VirtualMachine {
                     },
 
                     3 => {
-                        if let Some(result) = array::dispatch_method(&method_name, &args)? {
+                        if let Some(result) = list::dispatch_method(&method_name, &args)? {
                             result
                         } else {
                             self.invoke_array_functional(&method_name, &args)?
@@ -2683,12 +2702,12 @@ impl VirtualMachine {
                             let object = handle.borrow();
 
                             match &*object {
-                                Object::EnumVariant { methods, .. } => {
-                                    methods
-                                        .get(&method_name)
-                                        .map(|overloads| Self::find_value_overload(overloads, arg_count, 1))
-                                        .unwrap_or((None, None))
-                                }
+                                Object::EnumVariant { methods, .. } => methods
+                                    .get(&method_name)
+                                    .map(|overloads| {
+                                        Self::find_value_overload(overloads, arg_count, 1)
+                                    })
+                                    .unwrap_or((None, None)),
 
                                 _ => return Err(RuntimeError::TypeError),
                             }
@@ -2743,7 +2762,9 @@ impl VirtualMachine {
                                     let overloads = static_methods.get(&method_name);
 
                                     overloads
-                                        .map(|values| Self::find_value_overload(values, arg_count, 0))
+                                        .map(|values| {
+                                            Self::find_value_overload(values, arg_count, 0)
+                                        })
                                         .unwrap_or((None, None))
                                 }
 
@@ -2998,7 +3019,7 @@ impl VirtualMachine {
                 let object = handle.borrow();
 
                 match &*object {
-                    Object::Array(array) => Ok(array.clone()),
+                    Object::List(array) => Ok(array.clone()),
                     _ => Err(RuntimeError::TypeError),
                 }
             }

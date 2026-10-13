@@ -1,6 +1,6 @@
+use super::him::*;
 use crate::bytecode::chunk::OpCode;
 use crate::error::compile_error::CompileError;
-use super::him::*;
 use crate::runtime::value::Value;
 
 use super::{
@@ -131,8 +131,9 @@ impl Compiler {
                 // celle-ci à partir du nom du symbole.
                 let resolved = self.resolved_call(*line, *column);
                 let resolved_method_name = resolved.and_then(|resolved| match &resolved.target {
-                    CallTarget::Method { name }
-                    | CallTarget::StaticMethod { name } => Some(name.clone()),
+                    CallTarget::Method { name } | CallTarget::StaticMethod { name } => {
+                        Some(name.clone())
+                    }
                     _ => None,
                 });
                 let has_resolved_call = resolved.is_some();
@@ -154,13 +155,7 @@ impl Compiler {
                     // table de résolution. Conserver le routage historique
                     // vers `InvokeMethod` lorsque la résolution est absente.
                     if !has_resolved_call {
-                        return self.compile_method_call(
-                            object,
-                            name,
-                            arguments,
-                            *line,
-                            *column,
-                        );
+                        return self.compile_method_call(object, name, arguments, *line, *column);
                     }
                 }
 

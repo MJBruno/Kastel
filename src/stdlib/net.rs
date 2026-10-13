@@ -146,7 +146,7 @@ fn expect_bytes(value: &Value) -> Result<Vec<u8>, RuntimeError> {
 
     let object = handle.borrow();
     let elements = match &*object {
-        Object::Array(elements) | Object::Tuple(elements) => elements,
+        Object::List(elements) | Object::Tuple(elements) => elements,
         _ => return Err(RuntimeError::TypeError),
     };
 
@@ -232,16 +232,13 @@ fn connect_addresses_with_timeout(
 ) -> Result<TcpStream, RuntimeError> {
     let deadline = Instant::now() + timeout;
     let mut last_error = None;
-    let mut attempted = 0usize;
 
-    for address in addresses {
+    for (attempted, address) in addresses.into_iter().enumerate() {
         if attempted >= MAX_RESOLVED_ADDRESSES {
             return Err(RuntimeError::ModuleError(format!(
                 "net: {operation} resolved more than {MAX_RESOLVED_ADDRESSES} addresses"
             )));
         }
-        attempted += 1;
-
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             last_error = Some(io::Error::new(
@@ -263,9 +260,8 @@ fn connect_addresses_with_timeout(
         }
     }
 
-    let error = last_error.unwrap_or_else(|| {
-        io::Error::new(io::ErrorKind::AddrNotAvailable, "no address resolved")
-    });
+    let error = last_error
+        .unwrap_or_else(|| io::Error::new(io::ErrorKind::AddrNotAvailable, "no address resolved"));
     Err(network_error(operation, error))
 }
 
@@ -437,7 +433,9 @@ pub fn native_ipv4_from_bits(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let bits = expect_u32(&args[0])?;
-    Ok(Value::new_network(NetworkState::ipv4_addr(Ipv4Addr::from_bits(bits))))
+    Ok(Value::new_network(NetworkState::ipv4_addr(
+        Ipv4Addr::from_bits(bits),
+    )))
 }
 
 pub fn native_ipv4_localhost(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -447,7 +445,9 @@ pub fn native_ipv4_localhost(args: &[Value]) -> Result<Value, RuntimeError> {
             found: args.len(),
         });
     }
-    Ok(Value::new_network(NetworkState::ipv4_addr(Ipv4Addr::LOCALHOST)))
+    Ok(Value::new_network(NetworkState::ipv4_addr(
+        Ipv4Addr::LOCALHOST,
+    )))
 }
 
 pub fn native_ipv4_unspecified(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -457,7 +457,9 @@ pub fn native_ipv4_unspecified(args: &[Value]) -> Result<Value, RuntimeError> {
             found: args.len(),
         });
     }
-    Ok(Value::new_network(NetworkState::ipv4_addr(Ipv4Addr::UNSPECIFIED)))
+    Ok(Value::new_network(NetworkState::ipv4_addr(
+        Ipv4Addr::UNSPECIFIED,
+    )))
 }
 
 pub fn native_ipv4_broadcast(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -467,7 +469,9 @@ pub fn native_ipv4_broadcast(args: &[Value]) -> Result<Value, RuntimeError> {
             found: args.len(),
         });
     }
-    Ok(Value::new_network(NetworkState::ipv4_addr(Ipv4Addr::BROADCAST)))
+    Ok(Value::new_network(NetworkState::ipv4_addr(
+        Ipv4Addr::BROADCAST,
+    )))
 }
 
 pub fn native_ipv6_localhost(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -477,7 +481,9 @@ pub fn native_ipv6_localhost(args: &[Value]) -> Result<Value, RuntimeError> {
             found: args.len(),
         });
     }
-    Ok(Value::new_network(NetworkState::ipv6_addr(Ipv6Addr::LOCALHOST)))
+    Ok(Value::new_network(NetworkState::ipv6_addr(
+        Ipv6Addr::LOCALHOST,
+    )))
 }
 
 pub fn native_ipv6_unspecified(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -487,7 +493,9 @@ pub fn native_ipv6_unspecified(args: &[Value]) -> Result<Value, RuntimeError> {
             found: args.len(),
         });
     }
-    Ok(Value::new_network(NetworkState::ipv6_addr(Ipv6Addr::UNSPECIFIED)))
+    Ok(Value::new_network(NetworkState::ipv6_addr(
+        Ipv6Addr::UNSPECIFIED,
+    )))
 }
 
 pub fn native_ipv4(args: &[Value]) -> Result<Value, RuntimeError> {
@@ -630,11 +638,8 @@ pub fn native_tcp_connect(args: &[Value]) -> Result<Value, RuntimeError> {
     let addresses = (host.as_str(), port)
         .to_socket_addrs()
         .map_err(|error| network_error("tcp_connect_resolve", error))?;
-    let stream = connect_addresses_with_timeout(
-        addresses,
-        DEFAULT_TCP_CONNECT_TIMEOUT,
-        "tcp_connect",
-    )?;
+    let stream =
+        connect_addresses_with_timeout(addresses, DEFAULT_TCP_CONNECT_TIMEOUT, "tcp_connect")?;
 
     stream
         .set_nonblocking(true)
@@ -717,8 +722,8 @@ pub fn native_tcp_listen_addr(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let address = expect_socket_addr(&args[0])?;
-    let listener = TcpListener::bind(address)
-        .map_err(|error| network_error("tcp_listen_addr", error))?;
+    let listener =
+        TcpListener::bind(address).map_err(|error| network_error("tcp_listen_addr", error))?;
     listener
         .set_nonblocking(true)
         .map_err(|error| network_error("tcp_listen_addr", error))?;
@@ -735,8 +740,8 @@ pub fn native_udp_bind(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let host = expect_string(&args[0])?;
     let port = expect_port(&args[1])?;
-    let socket = UdpSocket::bind((host.as_str(), port))
-        .map_err(|error| network_error("udp_bind", error))?;
+    let socket =
+        UdpSocket::bind((host.as_str(), port)).map_err(|error| network_error("udp_bind", error))?;
 
     socket
         .set_nonblocking(true)
@@ -754,8 +759,7 @@ pub fn native_udp_bind_addr(args: &[Value]) -> Result<Value, RuntimeError> {
     }
 
     let address = expect_socket_addr(&args[0])?;
-    let socket = UdpSocket::bind(address)
-        .map_err(|error| network_error("udp_bind_addr", error))?;
+    let socket = UdpSocket::bind(address).map_err(|error| network_error("udp_bind_addr", error))?;
     socket
         .set_nonblocking(true)
         .map_err(|error| network_error("udp_bind_addr", error))?;
@@ -882,9 +886,9 @@ fn tcp_stream_method(
                 return Err(RuntimeError::TypeError);
             };
             let stream = socket.as_ref().ok_or_else(closed_error)?;
-            Ok(Value::Integer(
-                i64::from(stream.ttl().map_err(|error| network_error("ttl", error))?),
-            ))
+            Ok(Value::Integer(i64::from(
+                stream.ttl().map_err(|error| network_error("ttl", error))?,
+            )))
         }
 
         "set_nonblocking" => {
@@ -987,10 +991,9 @@ fn tcp_stream_method(
             let cloned = stream
                 .try_clone()
                 .map_err(|error| network_error("try_clone", error))?;
-            Ok(Value::new_network(NetworkState::tcp_stream_with_nonblocking(
-                cloned,
-                nonblocking.clone(),
-            )))
+            Ok(Value::new_network(
+                NetworkState::tcp_stream_with_nonblocking(cloned, nonblocking.clone()),
+            ))
         }
 
         "is_closed" => {
@@ -1064,9 +1067,9 @@ fn tcp_listener_method(
                     stream
                         .set_nonblocking(true)
                         .map_err(|error| network_error("accept", error))?;
-                    Ok(Value::new_some(Value::new_network(NetworkState::tcp_stream(
-                        stream,
-                    ))))
+                    Ok(Value::new_some(Value::new_network(
+                        NetworkState::tcp_stream(stream),
+                    )))
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Value::None),
                 Err(error) => Err(network_error("accept", error)),
@@ -1094,11 +1097,13 @@ fn tcp_listener_method(
             let mut connections = Vec::new();
             // Réserver avant d'accepter des connexions évite une allocation
             // de la liste après que des connexions ont déjà été consommées.
-            connections.try_reserve_exact(max as usize).map_err(|error| {
-                RuntimeError::ModuleError(format!(
-                    "net: cannot allocate accepted-connection batch: {error}"
-                ))
-            })?;
+            connections
+                .try_reserve_exact(max as usize)
+                .map_err(|error| {
+                    RuntimeError::ModuleError(format!(
+                        "net: cannot allocate accepted-connection batch: {error}"
+                    ))
+                })?;
 
             for _ in 0..max {
                 match listener.accept() {
@@ -1131,10 +1136,9 @@ fn tcp_listener_method(
             let cloned = listener
                 .try_clone()
                 .map_err(|error| network_error("try_clone", error))?;
-            Ok(Value::new_network(NetworkState::tcp_listener_with_nonblocking(
-                cloned,
-                nonblocking.clone(),
-            )))
+            Ok(Value::new_network(
+                NetworkState::tcp_listener_with_nonblocking(cloned, nonblocking.clone()),
+            ))
         }
 
         "set_ttl" => {
@@ -1158,9 +1162,11 @@ fn tcp_listener_method(
                 return Err(RuntimeError::TypeError);
             };
             let listener = socket.as_ref().ok_or_else(closed_error)?;
-            Ok(Value::Integer(
-                i64::from(listener.ttl().map_err(|error| network_error("ttl", error))?),
-            ))
+            Ok(Value::Integer(i64::from(
+                listener
+                    .ttl()
+                    .map_err(|error| network_error("ttl", error))?,
+            )))
         }
 
         "set_nonblocking" => {
@@ -1451,10 +1457,9 @@ fn udp_socket_method(
             let cloned = socket
                 .try_clone()
                 .map_err(|error| network_error("try_clone", error))?;
-            Ok(Value::new_network(NetworkState::udp_socket_with_nonblocking(
-                cloned,
-                nonblocking.clone(),
-            )))
+            Ok(Value::new_network(
+                NetworkState::udp_socket_with_nonblocking(cloned, nonblocking.clone()),
+            ))
         }
 
         "set_nonblocking" => {
@@ -1591,9 +1596,9 @@ fn udp_socket_method(
                 return Err(RuntimeError::TypeError);
             };
             let socket = socket.as_ref().ok_or_else(closed_error)?;
-            Ok(Value::Integer(
-                i64::from(socket.ttl().map_err(|error| network_error("ttl", error))?),
-            ))
+            Ok(Value::Integer(i64::from(
+                socket.ttl().map_err(|error| network_error("ttl", error))?,
+            )))
         }
 
         "set_multicast_loop_v4" | "set_multicast_loop_v6" => {
@@ -1711,7 +1716,11 @@ fn udp_socket_method(
     }
 }
 
-fn ip_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>>) -> Result<Value, RuntimeError> {
+fn ip_addr_method(
+    name: &str,
+    args: &[Value],
+    network: &Rc<RefCell<NetworkState>>,
+) -> Result<Value, RuntimeError> {
     require_args(args, 0)?;
     let state = network.borrow();
     let NetworkState::IpAddr { address, .. } = &*state else {
@@ -1724,7 +1733,9 @@ fn ip_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>
         "is_unspecified" => Ok(Value::Boolean(address.is_unspecified())),
         "is_loopback" => Ok(Value::Boolean(address.is_loopback())),
         "is_multicast" => Ok(Value::Boolean(address.is_multicast())),
-        "to_canonical" => Ok(Value::new_network(NetworkState::ip_addr(address.to_canonical()))),
+        "to_canonical" => Ok(Value::new_network(NetworkState::ip_addr(
+            address.to_canonical(),
+        ))),
         "as_ipv4" => match address {
             IpAddr::V4(value) => Ok(Value::new_some(Value::new_network(
                 NetworkState::ipv4_addr(*value),
@@ -1745,7 +1756,11 @@ fn ip_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>
     }
 }
 
-fn ipv4_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>>) -> Result<Value, RuntimeError> {
+fn ipv4_addr_method(
+    name: &str,
+    args: &[Value],
+    network: &Rc<RefCell<NetworkState>>,
+) -> Result<Value, RuntimeError> {
     require_args(args, 0)?;
     let state = network.borrow();
     let NetworkState::Ipv4Addr { address, .. } = &*state else {
@@ -1768,7 +1783,9 @@ fn ipv4_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkStat
         "to_ipv6_mapped" => Ok(Value::new_network(NetworkState::ipv6_addr(
             address.to_ipv6_mapped(),
         ))),
-        "to_ip" => Ok(Value::new_network(NetworkState::ip_addr(IpAddr::V4(*address)))),
+        "to_ip" => Ok(Value::new_network(NetworkState::ip_addr(IpAddr::V4(
+            *address,
+        )))),
         "to_string" => Ok(Value::new_string(address.to_string())),
         _ => Err(RuntimeError::ObjectFieldNotFound {
             name: name.to_string(),
@@ -1777,7 +1794,11 @@ fn ipv4_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkStat
     }
 }
 
-fn ipv6_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>>) -> Result<Value, RuntimeError> {
+fn ipv6_addr_method(
+    name: &str,
+    args: &[Value],
+    network: &Rc<RefCell<NetworkState>>,
+) -> Result<Value, RuntimeError> {
     require_args(args, 0)?;
     let state = network.borrow();
     let NetworkState::Ipv6Addr { address, .. } = &*state else {
@@ -1794,7 +1815,9 @@ fn ipv6_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkStat
         "is_unspecified" => Ok(Value::Boolean(address.is_unspecified())),
         "is_ipv4_mapped" => Ok(Value::Boolean(address.to_ipv4().is_some())),
         "to_ipv4" => match address.to_ipv4() {
-            Some(value) => Ok(Value::new_some(Value::new_network(NetworkState::ipv4_addr(value)))),
+            Some(value) => Ok(Value::new_some(Value::new_network(
+                NetworkState::ipv4_addr(value),
+            ))),
             None => Ok(Value::None),
         },
         "to_ip" | "to_canonical" => Ok(Value::new_network(NetworkState::ip_addr(IpAddr::V6(
@@ -1808,7 +1831,11 @@ fn ipv6_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkStat
     }
 }
 
-fn socket_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>>) -> Result<Value, RuntimeError> {
+fn socket_addr_method(
+    name: &str,
+    args: &[Value],
+    network: &Rc<RefCell<NetworkState>>,
+) -> Result<Value, RuntimeError> {
     match name {
         "ip" => {
             require_args(args, 0)?;
@@ -1889,7 +1916,11 @@ fn socket_addr_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkSt
     }
 }
 
-fn socket_addr_v4_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>>) -> Result<Value, RuntimeError> {
+fn socket_addr_v4_method(
+    name: &str,
+    args: &[Value],
+    network: &Rc<RefCell<NetworkState>>,
+) -> Result<Value, RuntimeError> {
     match name {
         "ip" => {
             require_args(args, 0)?;
@@ -1933,7 +1964,9 @@ fn socket_addr_v4_method(name: &str, args: &[Value], network: &Rc<RefCell<Networ
             let NetworkState::SocketAddrV4 { address, .. } = &*state else {
                 return Err(RuntimeError::TypeError);
             };
-            Ok(Value::new_network(NetworkState::socket_addr((*address).into())))
+            Ok(Value::new_network(NetworkState::socket_addr(
+                (*address).into(),
+            )))
         }
         "to_string" => {
             require_args(args, 0)?;
@@ -1950,7 +1983,11 @@ fn socket_addr_v4_method(name: &str, args: &[Value], network: &Rc<RefCell<Networ
     }
 }
 
-fn socket_addr_v6_method(name: &str, args: &[Value], network: &Rc<RefCell<NetworkState>>) -> Result<Value, RuntimeError> {
+fn socket_addr_v6_method(
+    name: &str,
+    args: &[Value],
+    network: &Rc<RefCell<NetworkState>>,
+) -> Result<Value, RuntimeError> {
     match name {
         "ip" => {
             require_args(args, 0)?;
@@ -2030,7 +2067,9 @@ fn socket_addr_v6_method(name: &str, args: &[Value], network: &Rc<RefCell<Networ
             let NetworkState::SocketAddrV6 { address, .. } = &*state else {
                 return Err(RuntimeError::TypeError);
             };
-            Ok(Value::new_network(NetworkState::socket_addr((*address).into())))
+            Ok(Value::new_network(NetworkState::socket_addr(
+                (*address).into(),
+            )))
         }
         "to_string" => {
             require_args(args, 0)?;
@@ -2081,12 +2120,30 @@ pub fn dispatch_method(name: &str, args: &[Value]) -> Result<Option<Value>, Runt
 pub fn register(globals: &mut HashMap<String, Value>) {
     globals.insert("ip_parse".into(), Value::NativeFunction(native_ip_parse));
     globals.insert("ipv4".into(), Value::NativeFunction(native_ipv4));
-    globals.insert("ipv4_from_bits".into(), Value::NativeFunction(native_ipv4_from_bits));
-    globals.insert("ipv4_localhost".into(), Value::NativeFunction(native_ipv4_localhost));
-    globals.insert("ipv4_unspecified".into(), Value::NativeFunction(native_ipv4_unspecified));
-    globals.insert("ipv4_broadcast".into(), Value::NativeFunction(native_ipv4_broadcast));
-    globals.insert("ipv6_localhost".into(), Value::NativeFunction(native_ipv6_localhost));
-    globals.insert("ipv6_unspecified".into(), Value::NativeFunction(native_ipv6_unspecified));
+    globals.insert(
+        "ipv4_from_bits".into(),
+        Value::NativeFunction(native_ipv4_from_bits),
+    );
+    globals.insert(
+        "ipv4_localhost".into(),
+        Value::NativeFunction(native_ipv4_localhost),
+    );
+    globals.insert(
+        "ipv4_unspecified".into(),
+        Value::NativeFunction(native_ipv4_unspecified),
+    );
+    globals.insert(
+        "ipv4_broadcast".into(),
+        Value::NativeFunction(native_ipv4_broadcast),
+    );
+    globals.insert(
+        "ipv6_localhost".into(),
+        Value::NativeFunction(native_ipv6_localhost),
+    );
+    globals.insert(
+        "ipv6_unspecified".into(),
+        Value::NativeFunction(native_ipv6_unspecified),
+    );
     globals.insert("ipv6".into(), Value::NativeFunction(native_ipv6));
     globals.insert(
         "socket_addr".into(),
@@ -2160,9 +2217,9 @@ mod tests {
         let Value::Object(handle) = result else {
             panic!("resolve doit retourner une liste");
         };
-        assert!(matches!(&*handle.borrow(), Object::Array(values) if values.len() == 2));
+        assert!(matches!(&*handle.borrow(), Object::List(values) if values.len() == 2));
 
-        let excessive = std::iter::repeat(address).take(MAX_RESOLVED_ADDRESSES + 1);
+        let excessive = std::iter::repeat_n(address, MAX_RESOLVED_ADDRESSES + 1);
         assert!(matches!(
             resolved_addresses_value(excessive, "resolve"),
             Err(RuntimeError::ModuleError(message))
@@ -2189,7 +2246,10 @@ mod tests {
         ));
 
         let valid_bytes = Value::new_array(vec![int(0), int(127), int(255)]);
-        assert_eq!(expect_bytes(&valid_bytes).expect("valid bytes"), vec![0, 127, 255]);
+        assert_eq!(
+            expect_bytes(&valid_bytes).expect("valid bytes"),
+            vec![0, 127, 255]
+        );
     }
 
     #[test]
@@ -2209,18 +2269,47 @@ mod tests {
         let ipv4 = native_ipv4(&[int(127), int(0), int(0), int(1)]).unwrap();
         let ip = ipv4_addr_method(
             "to_ip",
-            &[ipv4.clone()],
+            std::slice::from_ref(&ipv4),
             &expect_network(&ipv4).unwrap(),
         )
         .unwrap();
-        let canonical = ip_addr_method("to_canonical", &[ip.clone()], &expect_network(&ip).unwrap()).unwrap();
+        let canonical = ip_addr_method(
+            "to_canonical",
+            std::slice::from_ref(&ip),
+            &expect_network(&ip).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(canonical.to_string(), "127.0.0.1");
-        assert_eq!(ip_addr_method("is_v4", &[ip.clone()], &expect_network(&ip).unwrap()).unwrap(), Value::Boolean(true));
-        assert_eq!(ipv4_addr_method("is_loopback", &[ipv4.clone()], &expect_network(&ipv4).unwrap()).unwrap(), Value::Boolean(true));
+        assert_eq!(
+            ip_addr_method(
+                "is_v4",
+                std::slice::from_ref(&ip),
+                &expect_network(&ip).unwrap()
+            )
+            .unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            ipv4_addr_method(
+                "is_loopback",
+                std::slice::from_ref(&ipv4),
+                &expect_network(&ipv4).unwrap()
+            )
+            .unwrap(),
+            Value::Boolean(true)
+        );
 
         let parsed = native_socket_addr_parse(&[string("127.0.0.1:8080")]).unwrap();
-        assert_eq!(socket_addr_method("port", &[parsed.clone()], &expect_network(&parsed).unwrap()).unwrap(), int(8080));
+        assert_eq!(
+            socket_addr_method(
+                "port",
+                std::slice::from_ref(&parsed),
+                &expect_network(&parsed).unwrap()
+            )
+            .unwrap(),
+            int(8080)
+        );
         assert_eq!(parsed.to_string(), "127.0.0.1:8080");
     }
 
@@ -2234,14 +2323,14 @@ mod tests {
             panic!("resolve doit retourner une liste");
         };
         let object = handle.borrow();
-        assert!(matches!(&*object, Object::Array(values) if !values.is_empty()));
+        assert!(matches!(&*object, Object::List(values) if !values.is_empty()));
 
         let resolved = native_resolve_addr(&[string("127.0.0.1:80")]).unwrap();
         let Value::Object(handle) = resolved else {
             panic!("resolve_addr doit retourner une liste");
         };
         let object = handle.borrow();
-        assert!(matches!(&*object, Object::Array(values) if !values.is_empty()));
+        assert!(matches!(&*object, Object::List(values) if !values.is_empty()));
     }
 
     #[test]
@@ -2258,14 +2347,13 @@ mod tests {
                 .unwrap(),
             Value::Boolean(true)
         );
-        assert_eq!(
+        assert!(
             dispatch_method("peer_socket_addr", std::slice::from_ref(&client))
                 .unwrap()
                 .unwrap()
                 .to_string()
                 .parse::<SocketAddr>()
-                .is_ok(),
-            true
+                .is_ok()
         );
 
         let accepted = loop {
@@ -2292,8 +2380,7 @@ mod tests {
                 .unwrap(),
             Value::Boolean(false)
         );
-        dispatch_method("set_nodelay", &[client.clone(), Value::Boolean(true)])
-            .unwrap();
+        dispatch_method("set_nodelay", &[client.clone(), Value::Boolean(true)]).unwrap();
         assert_eq!(
             dispatch_method("nodelay", std::slice::from_ref(&client))
                 .unwrap()
@@ -2336,13 +2423,17 @@ mod tests {
         let Value::Object(batch_handle) = batch else {
             panic!("accept_available doit retourner une liste");
         };
-        assert!(matches!(&*batch_handle.borrow(), Object::Array(values) if !values.is_empty()));
+        assert!(matches!(&*batch_handle.borrow(), Object::List(values) if !values.is_empty()));
 
         let payload = bytes(&[10, 20, 30]);
-        let written = dispatch_method("write", &[client.clone(), payload]).unwrap().unwrap();
+        let written = dispatch_method("write", &[client.clone(), payload])
+            .unwrap()
+            .unwrap();
         assert!(matches!(written, Value::Integer(count) if count > 0));
 
-        let _peek = dispatch_method("peek", &[clone.clone(), int(3)]).unwrap().unwrap();
+        let _peek = dispatch_method("peek", &[clone.clone(), int(3)])
+            .unwrap()
+            .unwrap();
 
         dispatch_method("close", std::slice::from_ref(&client)).unwrap();
         dispatch_method("close", std::slice::from_ref(&clone)).unwrap();
@@ -2371,8 +2462,11 @@ mod tests {
             Value::Boolean(true)
         );
 
-        dispatch_method("send_to_addr", &[sender.clone(), bytes(&[1, 2, 3]), address.clone()])
-            .unwrap();
+        dispatch_method(
+            "send_to_addr",
+            &[sender.clone(), bytes(&[1, 2, 3]), address.clone()],
+        )
+        .unwrap();
 
         let mut packet = Value::None;
         for _ in 0..200 {
@@ -2384,7 +2478,9 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(matches!(packet, Value::Object(handle) if matches!(&*handle.borrow(), Object::Option(Some(Value::Object(tuple))) if matches!(&*tuple.borrow(), Object::Tuple(items) if items.len() == 2))));
+        assert!(
+            matches!(packet, Value::Object(handle) if matches!(&*handle.borrow(), Object::Option(Some(Value::Object(tuple))) if matches!(&*tuple.borrow(), Object::Tuple(items) if items.len() == 2)))
+        );
 
         assert_eq!(
             dispatch_method("try_clone", std::slice::from_ref(&sender))
@@ -2435,7 +2531,10 @@ mod tests {
     fn rejects_invalid_addresses_and_arguments() {
         assert!(matches!(
             native_ip_parse(&[string("not-an-ip")]),
-            Err(RuntimeError::NetworkError { kind: "InvalidInput", .. })
+            Err(RuntimeError::NetworkError {
+                kind: "InvalidInput",
+                ..
+            })
         ));
         assert!(matches!(
             native_tcp_connect(&[string("127.0.0.1"), int(-1)]),

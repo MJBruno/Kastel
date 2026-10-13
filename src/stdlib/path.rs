@@ -8,9 +8,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::{
-    error::runtime_error::RuntimeError, runtime::value::Value,
-};
+use crate::{error::runtime_error::RuntimeError, runtime::value::Value};
 
 fn expect_string(value: &Value) -> Result<String, RuntimeError> {
     value.as_string_value().ok_or(RuntimeError::TypeError)
@@ -29,7 +27,7 @@ pub fn native_path_join(args: &[Value]) -> Result<Value, RuntimeError> {
 
     let segments = match &args[0] {
         Value::Object(handle) => match &*handle.borrow() {
-            crate::runtime::object::Object::Array(items) => items.clone(),
+            crate::runtime::object::Object::List(items) => items.clone(),
             crate::runtime::object::Object::Tuple(items) => items.clone(),
             _ => return Err(RuntimeError::TypeError),
         },
@@ -45,10 +43,12 @@ pub fn native_path_join(args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::new_string(path.to_string_lossy().into_owned()))
 }
 
-
 pub fn native_path_is_absolute(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 1, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 1,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     Ok(Value::Boolean(Path::new(&path).is_absolute()))
@@ -56,7 +56,10 @@ pub fn native_path_is_absolute(args: &[Value]) -> Result<Value, RuntimeError> {
 
 pub fn native_path_is_relative(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 1, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 1,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     Ok(Value::Boolean(Path::new(&path).is_relative()))
@@ -64,7 +67,10 @@ pub fn native_path_is_relative(args: &[Value]) -> Result<Value, RuntimeError> {
 
 pub fn native_path_has_root(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 1, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 1,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     Ok(Value::Boolean(Path::new(&path).has_root()))
@@ -72,25 +78,38 @@ pub fn native_path_has_root(args: &[Value]) -> Result<Value, RuntimeError> {
 
 pub fn native_path_starts_with(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 2, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 2,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let base = expect_string(&args[1])?;
-    Ok(Value::Boolean(Path::new(&path).starts_with(Path::new(&base))))
+    Ok(Value::Boolean(
+        Path::new(&path).starts_with(Path::new(&base)),
+    ))
 }
 
 pub fn native_path_ends_with(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 2, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 2,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let suffix = expect_string(&args[1])?;
-    Ok(Value::Boolean(Path::new(&path).ends_with(Path::new(&suffix))))
+    Ok(Value::Boolean(
+        Path::new(&path).ends_with(Path::new(&suffix)),
+    ))
 }
 
 pub fn native_path_strip_prefix(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 2, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 2,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let prefix = expect_string(&args[1])?;
@@ -102,23 +121,35 @@ pub fn native_path_strip_prefix(args: &[Value]) -> Result<Value, RuntimeError> {
 
 pub fn native_path_with_extension(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 2, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 2,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let extension = expect_string(&args[1])?;
     Ok(Value::new_string(
-        Path::new(&path).with_extension(extension).to_string_lossy().into_owned(),
+        Path::new(&path)
+            .with_extension(extension)
+            .to_string_lossy()
+            .into_owned(),
     ))
 }
 
 pub fn native_path_with_file_name(args: &[Value]) -> Result<Value, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError::WrongArgumentCount { expected: 2, found: args.len() });
+        return Err(RuntimeError::WrongArgumentCount {
+            expected: 2,
+            found: args.len(),
+        });
     }
     let path = expect_string(&args[0])?;
     let file_name = expect_string(&args[1])?;
     Ok(Value::new_string(
-        Path::new(&path).with_file_name(file_name).to_string_lossy().into_owned(),
+        Path::new(&path)
+            .with_file_name(file_name)
+            .to_string_lossy()
+            .into_owned(),
     ))
 }
 
@@ -250,141 +281,6 @@ pub fn native_path_stem(args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::new_string(stem))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::runtime::object::Object;
-
-    fn string(value: &str) -> Value {
-        Value::new_string(value.to_string())
-    }
-
-    fn strings(values: &[&str]) -> Vec<Value> {
-        values.iter().map(|value| string(value)).collect()
-    }
-
-    #[test]
-    fn path_join_accepts_list_and_tuple_segments() {
-        let list = Value::new_array(strings(&["tmp", "kastel", "demo.ks"]));
-        let tuple = Value::new_tuple(strings(&["tmp", "kastel", "demo.ks"]));
-
-        let expected = PathBuf::from("tmp").join("kastel").join("demo.ks");
-        let expected = expected.to_string_lossy().into_owned();
-
-        assert_eq!(
-            native_path_join(&[list]).unwrap(),
-            string(&expected)
-        );
-        assert_eq!(
-            native_path_join(&[tuple]).unwrap(),
-            string(&expected)
-        );
-    }
-
-    #[test]
-    fn path_metadata_helpers_match_rust_path_semantics() {
-        let path = if cfg!(windows) {
-            r"tmp\kastel\demo.test.ks"
-        } else {
-            "tmp/kastel/demo.test.ks"
-        };
-
-        assert_eq!(native_path_basename(&[string(path)]).unwrap(), string("demo.test.ks"));
-        assert_eq!(native_path_extension(&[string(path)]).unwrap(), string("ks"));
-        assert_eq!(native_path_stem(&[string(path)]).unwrap(), string("demo.test"));
-
-        let dirname = native_path_dirname(&[string(path)]).unwrap();
-        let expected_parent = Path::new(path)
-            .parent()
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        assert_eq!(dirname, string(&expected_parent));
-    }
-
-    #[test]
-    fn path_predicates_and_absolute_are_consistent() {
-        let temp_dir = std::env::temp_dir();
-        let path = temp_dir.join(format!(
-            "kastel_stdlib_path_test_{}",
-            std::process::id()
-        ));
-
-        std::fs::create_dir_all(&path).unwrap();
-        let file = path.join("item.ks");
-        std::fs::write(&file, "ok").unwrap();
-
-        let dir_value = string(path.to_string_lossy().as_ref());
-        let file_value = string(file.to_string_lossy().as_ref());
-
-        assert_eq!(native_path_exists(&[dir_value.clone()]).unwrap(), Value::Boolean(true));
-        assert_eq!(native_path_is_dir(&[dir_value.clone()]).unwrap(), Value::Boolean(true));
-        assert_eq!(native_path_is_file(&[dir_value]).unwrap(), Value::Boolean(false));
-        assert_eq!(native_path_is_file(&[file_value.clone()]).unwrap(), Value::Boolean(true));
-        assert_eq!(native_path_is_dir(&[file_value.clone()]).unwrap(), Value::Boolean(false));
-
-        let absolute = native_path_absolute(&[file_value]).unwrap();
-        let Value::Object(handle) = absolute else {
-            panic!("path_absolute() must return a string")
-        };
-        let Object::String(value) = &*handle.borrow() else {
-            panic!("path_absolute() must return a string")
-        };
-        assert!(Path::new(value).is_absolute());
-
-        std::fs::remove_file(&file).unwrap();
-        std::fs::remove_dir_all(&path).unwrap();
-    }
-
-    #[test]
-    fn path_platform_predicates_and_transformations_match_rust() {
-        let path = if cfg!(windows) { r"tmp\kastel\demo.test.ks" } else { "tmp/kastel/demo.test.ks" };
-        let absolute = if cfg!(windows) { r"C:\tmp\kastel\demo.test.ks" } else { "/tmp/kastel/demo.test.ks" };
-
-        assert_eq!(native_path_is_relative(&[string(path)]).unwrap(), Value::Boolean(true));
-        assert_eq!(native_path_is_absolute(&[string(path)]).unwrap(), Value::Boolean(false));
-        assert_eq!(native_path_has_root(&[string(path)]).unwrap(), Value::Boolean(false));
-        assert_eq!(native_path_is_absolute(&[string(absolute)]).unwrap(), Value::Boolean(true));
-        assert_eq!(native_path_has_root(&[string(absolute)]).unwrap(), Value::Boolean(true));
-
-        assert_eq!(
-            native_path_starts_with(&[string(path), string(if cfg!(windows) { r"tmp\kastel" } else { "tmp/kastel" })]).unwrap(),
-            Value::Boolean(true)
-        );
-        assert_eq!(
-            native_path_ends_with(&[string(path), string("demo.test.ks")]).unwrap(),
-            Value::Boolean(true)
-        );
-
-        let stripped = native_path_strip_prefix(&[
-            string(path),
-            string(if cfg!(windows) { r"tmp\kastel" } else { "tmp/kastel" }),
-        ]).unwrap();
-        assert_eq!(stripped, string("demo.test.ks"));
-
-        let changed_extension = native_path_with_extension(&[string(path), string("txt")]).unwrap();
-        assert_eq!(native_path_extension(&[changed_extension]).unwrap(), string("txt"));
-
-        let changed_name = native_path_with_file_name(&[string(path), string("other.bin")]).unwrap();
-        assert_eq!(native_path_basename(&[changed_name]).unwrap(), string("other.bin"));
-    }
-
-    #[test]
-    fn path_operations_reject_wrong_shapes() {
-        assert!(matches!(
-            native_path_join(&[Value::Integer(1)]),
-            Err(RuntimeError::TypeError)
-        ));
-        assert!(matches!(
-            native_path_exists(&[]),
-            Err(RuntimeError::WrongArgumentCount { expected: 1, found: 0 })
-        ));
-        assert!(matches!(
-            native_path_basename(&[Value::Integer(1)]),
-            Err(RuntimeError::TypeError)
-        ));
-    }
-}
-
 // ====================================================================
 // ENREGISTREMENT
 // ====================================================================
@@ -413,3 +309,198 @@ pub fn register(globals: &mut HashMap<String, Value>) {
     register_one(globals, "path_with_file_name", native_path_with_file_name);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::object::Object;
+
+    fn string(value: &str) -> Value {
+        Value::new_string(value.to_string())
+    }
+
+    fn strings(values: &[&str]) -> Vec<Value> {
+        values.iter().map(|value| string(value)).collect()
+    }
+
+    #[test]
+    fn path_join_accepts_list_and_tuple_segments() {
+        let list = Value::new_array(strings(&["tmp", "kastel", "demo.ks"]));
+        let tuple = Value::new_tuple(strings(&["tmp", "kastel", "demo.ks"]));
+
+        let expected = PathBuf::from("tmp").join("kastel").join("demo.ks");
+        let expected = expected.to_string_lossy().into_owned();
+
+        assert_eq!(native_path_join(&[list]).unwrap(), string(&expected));
+        assert_eq!(native_path_join(&[tuple]).unwrap(), string(&expected));
+    }
+
+    #[test]
+    fn path_metadata_helpers_match_rust_path_semantics() {
+        let path = if cfg!(windows) {
+            r"tmp\kastel\demo.test.ks"
+        } else {
+            "tmp/kastel/demo.test.ks"
+        };
+
+        assert_eq!(
+            native_path_basename(&[string(path)]).unwrap(),
+            string("demo.test.ks")
+        );
+        assert_eq!(
+            native_path_extension(&[string(path)]).unwrap(),
+            string("ks")
+        );
+        assert_eq!(
+            native_path_stem(&[string(path)]).unwrap(),
+            string("demo.test")
+        );
+
+        let dirname = native_path_dirname(&[string(path)]).unwrap();
+        let expected_parent = Path::new(path)
+            .parent()
+            .map(|value| value.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        assert_eq!(dirname, string(&expected_parent));
+    }
+
+    #[test]
+    fn path_predicates_and_absolute_are_consistent() {
+        let temp_dir = std::env::temp_dir();
+        let path = temp_dir.join(format!("kastel_stdlib_path_test_{}", std::process::id()));
+
+        std::fs::create_dir_all(&path).unwrap();
+        let file = path.join("item.ks");
+        std::fs::write(&file, "ok").unwrap();
+
+        let dir_value = string(path.to_string_lossy().as_ref());
+        let file_value = string(file.to_string_lossy().as_ref());
+
+        assert_eq!(
+            native_path_exists(std::slice::from_ref(&dir_value)).unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            native_path_is_dir(std::slice::from_ref(&dir_value)).unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            native_path_is_file(&[dir_value]).unwrap(),
+            Value::Boolean(false)
+        );
+        assert_eq!(
+            native_path_is_file(std::slice::from_ref(&file_value)).unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            native_path_is_dir(std::slice::from_ref(&file_value)).unwrap(),
+            Value::Boolean(false)
+        );
+
+        let absolute = native_path_absolute(&[file_value]).unwrap();
+        let Value::Object(handle) = absolute else {
+            panic!("path_absolute() must return a string")
+        };
+        let Object::String(value) = &*handle.borrow() else {
+            panic!("path_absolute() must return a string")
+        };
+        assert!(Path::new(value).is_absolute());
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn path_platform_predicates_and_transformations_match_rust() {
+        let path = if cfg!(windows) {
+            r"tmp\kastel\demo.test.ks"
+        } else {
+            "tmp/kastel/demo.test.ks"
+        };
+        let absolute = if cfg!(windows) {
+            r"C:\tmp\kastel\demo.test.ks"
+        } else {
+            "/tmp/kastel/demo.test.ks"
+        };
+
+        assert_eq!(
+            native_path_is_relative(&[string(path)]).unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            native_path_is_absolute(&[string(path)]).unwrap(),
+            Value::Boolean(false)
+        );
+        assert_eq!(
+            native_path_has_root(&[string(path)]).unwrap(),
+            Value::Boolean(false)
+        );
+        assert_eq!(
+            native_path_is_absolute(&[string(absolute)]).unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            native_path_has_root(&[string(absolute)]).unwrap(),
+            Value::Boolean(true)
+        );
+
+        assert_eq!(
+            native_path_starts_with(&[
+                string(path),
+                string(if cfg!(windows) {
+                    r"tmp\kastel"
+                } else {
+                    "tmp/kastel"
+                })
+            ])
+            .unwrap(),
+            Value::Boolean(true)
+        );
+        assert_eq!(
+            native_path_ends_with(&[string(path), string("demo.test.ks")]).unwrap(),
+            Value::Boolean(true)
+        );
+
+        let stripped = native_path_strip_prefix(&[
+            string(path),
+            string(if cfg!(windows) {
+                r"tmp\kastel"
+            } else {
+                "tmp/kastel"
+            }),
+        ])
+        .unwrap();
+        assert_eq!(stripped, string("demo.test.ks"));
+
+        let changed_extension = native_path_with_extension(&[string(path), string("txt")]).unwrap();
+        assert_eq!(
+            native_path_extension(&[changed_extension]).unwrap(),
+            string("txt")
+        );
+
+        let changed_name =
+            native_path_with_file_name(&[string(path), string("other.bin")]).unwrap();
+        assert_eq!(
+            native_path_basename(&[changed_name]).unwrap(),
+            string("other.bin")
+        );
+    }
+
+    #[test]
+    fn path_operations_reject_wrong_shapes() {
+        assert!(matches!(
+            native_path_join(&[Value::Integer(1)]),
+            Err(RuntimeError::TypeError)
+        ));
+        assert!(matches!(
+            native_path_exists(&[]),
+            Err(RuntimeError::WrongArgumentCount {
+                expected: 1,
+                found: 0
+            })
+        ));
+        assert!(matches!(
+            native_path_basename(&[Value::Integer(1)]),
+            Err(RuntimeError::TypeError)
+        ));
+    }
+}

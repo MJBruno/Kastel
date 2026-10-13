@@ -89,7 +89,7 @@ fn bytes_from_value(value: &Value) -> Result<Vec<u8>, RuntimeError> {
         return Err(RuntimeError::TypeError);
     };
     let object = handle.borrow();
-    let (Object::Array(elements) | Object::Tuple(elements)) = &*object else {
+    let (Object::List(elements) | Object::Tuple(elements)) = &*object else {
         return Err(RuntimeError::TypeError);
     };
     elements
@@ -671,7 +671,7 @@ mod tests {
             panic!("expected list")
         };
         let object = handle.borrow();
-        let Object::Array(values) = &*object else {
+        let Object::List(values) = &*object else {
             panic!("expected array object")
         };
         values
@@ -689,12 +689,12 @@ mod tests {
         std::fs::write(&path, b"first\nsecond").unwrap();
         let reader = native_io_buf_reader(&[string(&path)]).unwrap();
         assert_eq!(
-            dispatch_buf_reader_method("buffer_capacity", &[reader.clone()])
+            dispatch_buf_reader_method("buffer_capacity", std::slice::from_ref(&reader))
                 .unwrap()
                 .unwrap(),
             Value::Integer(state::DEFAULT_BUFFER_CAPACITY as i64)
         );
-        let buffered = dispatch_buf_reader_method("buffer", &[reader.clone()])
+        let buffered = dispatch_buf_reader_method("buffer", std::slice::from_ref(&reader))
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -704,15 +704,15 @@ mod tests {
                 .map(|byte| i64::from(*byte))
                 .collect::<Vec<_>>()
         );
-        let line1 = dispatch_buf_reader_method("read_line", &[reader.clone()])
+        let line1 = dispatch_buf_reader_method("read_line", std::slice::from_ref(&reader))
             .unwrap()
             .unwrap();
-        let line2 = dispatch_buf_reader_method("read_line", &[reader.clone()])
+        let line2 = dispatch_buf_reader_method("read_line", std::slice::from_ref(&reader))
             .unwrap()
             .unwrap();
         assert_eq!(line1.to_string(), "Some(first\n)");
         assert_eq!(line2.to_string(), "Some(second)");
-        let eof = dispatch_buf_reader_method("read_line", &[reader.clone()])
+        let eof = dispatch_buf_reader_method("read_line", std::slice::from_ref(&reader))
             .unwrap()
             .unwrap();
         assert_eq!(eof.to_string(), "None");
@@ -733,7 +733,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(integer_list(&bytes), vec![102, 105, 114, 115, 116]);
-        dispatch_buf_reader_method("close", &[reader.clone()]).unwrap();
+        dispatch_buf_reader_method("close", std::slice::from_ref(&reader)).unwrap();
         assert!(dispatch_buf_reader_method("read", &[reader, Value::Integer(1)]).is_err());
         std::fs::remove_file(path).unwrap();
     }
@@ -743,7 +743,7 @@ mod tests {
         let path = temp_path("writer");
         let writer = native_io_buf_writer(&[string(&path)]).unwrap();
         dispatch_buf_writer_method("write", &[writer.clone(), string("hello")]).unwrap();
-        dispatch_buf_writer_method("flush", &[writer.clone()]).unwrap();
+        dispatch_buf_writer_method("flush", std::slice::from_ref(&writer)).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
         dispatch_buf_writer_method(
             "write_all",
@@ -753,8 +753,8 @@ mod tests {
             ],
         )
         .unwrap();
-        dispatch_buf_writer_method("close", &[writer.clone()]).unwrap();
-        dispatch_buf_writer_method("close", &[writer.clone()]).unwrap();
+        dispatch_buf_writer_method("close", std::slice::from_ref(&writer)).unwrap();
+        dispatch_buf_writer_method("close", std::slice::from_ref(&writer)).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"hello !");
         assert!(dispatch_buf_writer_method("flush", &[writer]).is_err());
         std::fs::remove_file(path).unwrap();
@@ -766,14 +766,14 @@ mod tests {
         std::fs::write(&path, "bonjour 🌍".as_bytes()).unwrap();
 
         let reader = native_io_buf_reader(&[string(&path)]).unwrap();
-        let text = dispatch_buf_reader_method("read_to_string", &[reader.clone()])
+        let text = dispatch_buf_reader_method("read_to_string", std::slice::from_ref(&reader))
             .unwrap()
             .unwrap();
         assert_eq!(text.as_string_value().as_deref(), Some("bonjour 🌍"));
         dispatch_buf_reader_method("close", &[reader]).unwrap();
 
         let reader = native_io_buf_reader(&[string(&path)]).unwrap();
-        let bytes = dispatch_buf_reader_method("read_to_end", &[reader.clone()])
+        let bytes = dispatch_buf_reader_method("read_to_end", std::slice::from_ref(&reader))
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -818,7 +818,9 @@ mod tests {
         let path = temp_path("invalid-utf8");
         std::fs::write(&path, [0x66, 0x80]).unwrap();
         let reader = native_io_buf_reader(&[string(&path)]).unwrap();
-        assert!(dispatch_buf_reader_method("read_to_string", &[reader.clone()]).is_err());
+        assert!(
+            dispatch_buf_reader_method("read_to_string", std::slice::from_ref(&reader)).is_err()
+        );
         dispatch_buf_reader_method("close", &[reader]).unwrap();
         std::fs::remove_file(path).unwrap();
     }
@@ -830,7 +832,7 @@ mod tests {
         std::fs::write(&path, contents).unwrap();
         let reader =
             native_io_buf_reader_with_capacity(&[string(&path), Value::Integer(8192)]).unwrap();
-        assert!(dispatch_buf_reader_method("read_to_end", &[reader.clone()]).is_err());
+        assert!(dispatch_buf_reader_method("read_to_end", std::slice::from_ref(&reader)).is_err());
         // A regular-file size precheck rejects the read without consuming bytes.
         let first = dispatch_buf_reader_method("read", &[reader.clone(), Value::Integer(1)])
             .unwrap()

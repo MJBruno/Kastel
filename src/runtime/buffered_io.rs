@@ -154,7 +154,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after the Unix epoch")
             .as_nanos();
-        env::temp_dir().join(format!("kastel-buffered-{label}-{}-{stamp}.tmp", std::process::id()))
+        env::temp_dir().join(format!(
+            "kastel-buffered-{label}-{}-{stamp}.tmp",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -189,7 +192,12 @@ mod tests {
         let path = temp_path("append");
         std::fs::write(&path, b"existing").unwrap();
         let mut writer = BufWriterState::append(&path, 64).unwrap();
-        writer.writer.as_mut().unwrap().write_all(b"-added").unwrap();
+        writer
+            .writer
+            .as_mut()
+            .unwrap()
+            .write_all(b"-added")
+            .unwrap();
         writer.close().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"existing-added");
         std::fs::remove_file(path).unwrap();

@@ -22,6 +22,8 @@
 //       Err(message) => { println(message); }
 //   }
 
+import std.fs;
+
 // Retire un commentaire de fin de ligne, en ignorant les `#` dans une
 // chaîne.
 
@@ -489,21 +491,18 @@ export func stringify(data: Dict<str, dynamic>) -> Result<str, str> {
 }
 
 export func read_file(path: str) -> Result<Dict<str, dynamic> , str> {
-    try {
-        return parse(file_read(path));
-    } catch (error) {
-        return Err(error);
+    match fs.read_text(path) {
+        Ok(text) => { return parse(text); }
+        Err(error) => { return Err(error); }
     }
 }
 
 export func write_file(path: str, data: Dict<str, dynamic>) -> Result<bool, str> {
     match stringify(data) {
         Ok(text) => {
-            try {
-                file_write(path, text);
-                return Ok(true);
-            } catch (error) {
-                return Err(error);
+            match fs.write_text(path, text) {
+                Ok(_) => { return Ok(true); }
+                Err(error) => { return Err(error); }
             }
         }
         Err(message) => {

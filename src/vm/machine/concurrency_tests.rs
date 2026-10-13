@@ -16,7 +16,7 @@ use std::rc::Rc;
 use crate::{
     compiler::compiler::Compiler,
     error::runtime_error::RuntimeError,
-    frontend::{lexer::lexer::Lexer, parser::Parser},
+    frontend::{lexer::Lexer, parser::Parser},
     runtime::value::Value,
     stdlib::execute_native,
     vm::machine::VirtualMachine,

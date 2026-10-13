@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     error::compile_error::CompileError,
-    frontend::{lexer::lexer::Lexer, parser::Parser},
+    frontend::{lexer::Lexer, parser::Parser},
     module::resolver::{ImportResolution, ModuleResolver},
 };
 
@@ -208,7 +208,7 @@ mod tests {
     use super::*;
     use crate::{
         compiler::type_checker::{TypeCheckContext, TypeChecker},
-        frontend::{lexer::lexer::Lexer, parser::Parser},
+        frontend::{lexer::Lexer, parser::Parser},
     };
     use std::fs;
 

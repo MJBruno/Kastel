@@ -6,7 +6,7 @@ use crate::{
     },
     error::kastel_error::KastelError,
     error::runtime_error::RuntimeError,
-    frontend::{lexer::lexer::Lexer, parser::Parser},
+    frontend::{lexer::Lexer, parser::Parser},
     stdlib::execute_native,
     vm::machine::VirtualMachine,
 };

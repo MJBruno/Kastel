@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use crate::error::compile_error::CompileError;
-use crate::frontend::ast as ast;
+use crate::frontend::ast;
 
 use super::call_metadata::{ResolvedCallTable, ResolvedMemberTable};
 use super::type_checker::{TypeCheckContext, TypeChecker};
@@ -576,29 +576,23 @@ fn lower_type_expr(type_expr: &ast::TypeExpr) -> TypeExpr {
             arguments: arguments.iter().map(lower_type_expr).collect(),
         },
 
-        ast::TypeExpr::Union(types) => {
-            TypeExpr::Union(types.iter().map(lower_type_expr).collect())
-        }
+        ast::TypeExpr::Union(types) => TypeExpr::Union(types.iter().map(lower_type_expr).collect()),
 
         ast::TypeExpr::Record(fields) => TypeExpr::Record(
             fields
                 .iter()
-                .map(|(name, type_expr)| {
-                    (name.clone(), lower_type_expr(type_expr))
-                })
+                .map(|(name, type_expr)| (name.clone(), lower_type_expr(type_expr)))
                 .collect(),
         ),
 
         ast::TypeExpr::Tuple(elements) => {
-            TypeExpr::Tuple(
-                elements
-                    .iter()
-                    .map(lower_type_expr)
-                    .collect(),
-            )
+            TypeExpr::Tuple(elements.iter().map(lower_type_expr).collect())
         }
 
-        ast::TypeExpr::Function { params, return_type } => TypeExpr::Function {
+        ast::TypeExpr::Function {
+            params,
+            return_type,
+        } => TypeExpr::Function {
             params: params.iter().map(lower_type_expr).collect(),
             return_type: Box::new(lower_type_expr(return_type)),
         },
@@ -888,13 +882,10 @@ fn lower_binary_op(operator: &ast::BinaryOp) -> BinaryOp {
     }
 }
 
-
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frontend::{lexer::lexer::Lexer, parser::Parser};
+    use crate::frontend::{lexer::Lexer, parser::Parser};
 
     fn parse(source: &str) -> Vec<ast::Statement> {
         let tokens = Lexer::new(source.to_string())
@@ -955,9 +946,7 @@ mod tests {
 
     #[test]
     fn applies_default_him_passes_after_lowering() {
-        let statements = parse(
-            "let x = 2 + 3 * 4;\nreturn x;\nprintln(\"dead\");",
-        );
+        let statements = parse("let x = 2 + 3 * 4;\nreturn x;\nprintln(\"dead\");");
         let him = HimBuilder::build(&statements, None).expect("HIM valide attendue");
 
         assert_eq!(him.statements().len(), 2);

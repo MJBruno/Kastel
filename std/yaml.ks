@@ -24,6 +24,8 @@
 //       Err(message) => { println(message); }
 //   }
 
+import std.fs;
+
 // Retire un commentaire de fin de ligne (hors chaines). Un `#` n'est un
 // commentaire que s'il est en debut de ligne ou precede d'un espace.
 func strip_comment(line: str) -> str {
@@ -542,21 +544,18 @@ export func stringify(value: dynamic) -> Result<str, str> {
 }
 
 export func read_file(path: str) -> Result<dynamic, str> {
-    try {
-        return parse(file_read(path));
-    } catch (error) {
-        return Err(error);
+    match fs.read_text(path) {
+        Ok(text) => { return parse(text); }
+        Err(error) => { return Err(error); }
     }
 }
 
 export func write_file(path: str, value: dynamic) -> Result<bool, str> {
     match stringify(value) {
         Ok(text) => {
-            try {
-                file_write(path, text);
-                return Ok(true);
-            } catch (error) {
-                return Err(error);
+            match fs.write_text(path, text) {
+                Ok(_) => { return Ok(true); }
+                Err(error) => { return Err(error); }
             }
         }
         Err(message) => {

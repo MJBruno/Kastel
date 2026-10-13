@@ -1,7 +1,7 @@
+use super::him::*;
 use crate::bytecode::chunk::OpCode;
 use crate::error::compile_error::CompileError;
 use crate::frontend::ast::Statement as AstStatement;
-use super::him::*;
 use crate::runtime::function::Function;
 use crate::runtime::value::Value;
 
@@ -1816,7 +1816,10 @@ impl Compiler {
 
     /// REPL sans contexte de résolution (les imports y sont refusés).
     #[allow(dead_code)]
-    pub(crate) fn compile_repl(self, statements: &[AstStatement]) -> Result<Function, CompileError> {
+    pub(crate) fn compile_repl(
+        self,
+        statements: &[AstStatement],
+    ) -> Result<Function, CompileError> {
         self.compile_repl_inner(statements, None)
     }
 

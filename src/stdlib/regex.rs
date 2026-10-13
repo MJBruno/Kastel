@@ -387,7 +387,9 @@ impl Parser {
     }
 
     fn parse_atom(&mut self) -> Result<Node, String> {
-        let ch = self.next().ok_or_else(|| "expected pattern atom".to_string())?;
+        let ch = self
+            .next()
+            .ok_or_else(|| "expected pattern atom".to_string())?;
         match ch {
             '.' => {
                 self.add_node()?;
@@ -495,7 +497,9 @@ impl Parser {
     }
 
     fn parse_class_token(&mut self) -> Result<ClassToken, String> {
-        let ch = self.next().ok_or_else(|| "unclosed character class".to_string())?;
+        let ch = self
+            .next()
+            .ok_or_else(|| "unclosed character class".to_string())?;
         if ch != '\\' {
             return Ok(ClassToken::Char(ch));
         }
@@ -592,6 +596,15 @@ struct MatchResult {
     captures: Vec<Option<(usize, usize)>>,
 }
 
+struct RepeatContinuation<'a> {
+    node: &'a Node,
+    min: usize,
+    max: usize,
+    greedy: bool,
+    nodes: &'a [Node],
+    rest_index: usize,
+}
+
 struct Matcher<'a> {
     text: &'a [char],
     steps: usize,
@@ -642,12 +655,14 @@ impl<'a> Matcher<'a> {
         } = &nodes[index]
         {
             return self.match_repeat_with_rest(
-                node,
-                *min,
-                *max,
-                *greedy,
-                nodes,
-                index + 1,
+                RepeatContinuation {
+                    node,
+                    min: *min,
+                    max: *max,
+                    greedy: *greedy,
+                    nodes,
+                    rest_index: index + 1,
+                },
                 state,
             );
         }
@@ -749,9 +764,12 @@ impl<'a> Matcher<'a> {
                 }
                 Ok(results)
             }
-            Node::Repeat { node, min, max, greedy } => {
-                self.repeat_candidates(node, *min, *max, *greedy, state)
-            }
+            Node::Repeat {
+                node,
+                min,
+                max,
+                greedy,
+            } => self.repeat_candidates(node, *min, *max, *greedy, state),
         }
     }
 
@@ -818,14 +836,17 @@ impl<'a> Matcher<'a> {
 
     fn match_repeat_with_rest(
         &mut self,
-        node: &Node,
-        min: usize,
-        max: usize,
-        greedy: bool,
-        nodes: &[Node],
-        rest_index: usize,
+        continuation: RepeatContinuation<'_>,
         state: State,
     ) -> Result<Vec<State>, RuntimeError> {
+        let RepeatContinuation {
+            node,
+            min,
+            max,
+            greedy,
+            nodes,
+            rest_index,
+        } = continuation;
         let max = self.effective_max(max);
 
         // Greedy matching must try deeper repetitions before trying the rest
@@ -965,7 +986,9 @@ fn range_utf8_len(text: &[char], start: usize, end: usize) -> Result<usize, Runt
     let range = text
         .get(start..end)
         .ok_or_else(|| module_error("invalid internal match range"))?;
-    range.iter().try_fold(0usize, |size, ch| size.checked_add(ch.len_utf8()))
+    range
+        .iter()
+        .try_fold(0usize, |size, ch| size.checked_add(ch.len_utf8()))
         .ok_or_else(|| module_error("match result is too large"))
 }
 
@@ -976,9 +999,8 @@ fn checked_match_record_total(
     limit: usize,
 ) -> Result<usize, RuntimeError> {
     let mut total = current_total;
-    let ranges = std::iter::once((matched.start, matched.end)).chain(
-        matched.captures.iter().filter_map(|capture| *capture),
-    );
+    let ranges = std::iter::once((matched.start, matched.end))
+        .chain(matched.captures.iter().filter_map(|capture| *capture));
 
     for (start, end) in ranges {
         let bytes = range_utf8_len(text, start, end)?;
@@ -997,18 +1019,16 @@ fn match_record(
 ) -> Result<Value, RuntimeError> {
     // Preflight all duplicated match/capture strings before allocating any of
     // them. Captures can overlap, so count each materialized copy separately.
-    *materialized_bytes = checked_match_record_total(
-        text,
-        matched,
-        *materialized_bytes,
-        MAX_REGEX_RESULT_BYTES,
-    )?;
+    *materialized_bytes =
+        checked_match_record_total(text, matched, *materialized_bytes, MAX_REGEX_RESULT_BYTES)?;
 
     let groups = matched
         .captures
         .iter()
         .map(|capture| match capture {
-            Some((start, end)) => Value::new_some(Value::new_string(char_slice(text, *start, *end))),
+            Some((start, end)) => {
+                Value::new_some(Value::new_string(char_slice(text, *start, *end)))
+            }
             None => Value::None,
         })
         .collect::<Vec<_>>();
@@ -1086,7 +1106,9 @@ fn expand_replacement(
         }
 
         let Some(capture) = matched.captures.get(group - 1) else {
-            return Err(format!("replacement references missing capture group ${group}"));
+            return Err(format!(
+                "replacement references missing capture group ${group}"
+            ));
         };
         if let Some((start, end)) = capture {
             append_chars_bounded(&mut output, text, *start, *end, "replacement")?;
@@ -1103,21 +1125,11 @@ fn regex_escape_text_with_limit(text: &str, limit: usize) -> Result<String, Stri
             '\\' | '.' | '^' | '$' | '*' | '+' | '?' | '{' | '}' | '[' | ']' | '(' | ')' | '|' => {
                 append_bounded_limit(&mut output, "\\", "escape", limit)?;
                 let mut encoded = [0u8; 4];
-                append_bounded_limit(
-                    &mut output,
-                    ch.encode_utf8(&mut encoded),
-                    "escape",
-                    limit,
-                )?;
+                append_bounded_limit(&mut output, ch.encode_utf8(&mut encoded), "escape", limit)?;
             }
             _ => {
                 let mut encoded = [0u8; 4];
-                append_bounded_limit(
-                    &mut output,
-                    ch.encode_utf8(&mut encoded),
-                    "escape",
-                    limit,
-                )?;
+                append_bounded_limit(&mut output, ch.encode_utf8(&mut encoded), "escape", limit)?;
             }
         }
     }
@@ -1227,13 +1239,9 @@ pub fn native_regex_replace(args: &[Value]) -> Result<Value, RuntimeError> {
     let mut output = String::new();
     let mut cursor = 0usize;
     for matched in matches {
-        if let Err(error) = append_chars_bounded(
-            &mut output,
-            &chars,
-            cursor,
-            matched.start,
-            "replacement",
-        ) {
+        if let Err(error) =
+            append_chars_bounded(&mut output, &chars, cursor, matched.start, "replacement")
+        {
             return Ok(result_error(error));
         }
         match expand_replacement(&replacement, &chars, &matched) {
@@ -1246,13 +1254,9 @@ pub fn native_regex_replace(args: &[Value]) -> Result<Value, RuntimeError> {
         }
         cursor = matched.end;
     }
-    if let Err(error) = append_chars_bounded(
-        &mut output,
-        &chars,
-        cursor,
-        chars.len(),
-        "replacement",
-    ) {
+    if let Err(error) =
+        append_chars_bounded(&mut output, &chars, cursor, chars.len(), "replacement")
+    {
         return Ok(result_error(error));
     }
 
@@ -1295,16 +1299,34 @@ pub fn native_regex_escape(args: &[Value]) -> Result<Value, RuntimeError> {
     validate_text(&text)?;
     regex_escape_text(&text)
         .map(Value::new_string)
-        .map_err(|error| module_error(error))
+        .map_err(module_error)
 }
 
 pub fn register(globals: &mut HashMap<String, Value>) {
-    globals.insert("regex_is_match".into(), Value::NativeFunction(native_regex_is_match));
-    globals.insert("regex_find".into(), Value::NativeFunction(native_regex_find));
-    globals.insert("regex_find_all".into(), Value::NativeFunction(native_regex_find_all));
-    globals.insert("regex_replace".into(), Value::NativeFunction(native_regex_replace));
-    globals.insert("regex_split".into(), Value::NativeFunction(native_regex_split));
-    globals.insert("regex_escape".into(), Value::NativeFunction(native_regex_escape));
+    globals.insert(
+        "regex_is_match".into(),
+        Value::NativeFunction(native_regex_is_match),
+    );
+    globals.insert(
+        "regex_find".into(),
+        Value::NativeFunction(native_regex_find),
+    );
+    globals.insert(
+        "regex_find_all".into(),
+        Value::NativeFunction(native_regex_find_all),
+    );
+    globals.insert(
+        "regex_replace".into(),
+        Value::NativeFunction(native_regex_replace),
+    );
+    globals.insert(
+        "regex_split".into(),
+        Value::NativeFunction(native_regex_split),
+    );
+    globals.insert(
+        "regex_escape".into(),
+        Value::NativeFunction(native_regex_escape),
+    );
 }
 
 #[cfg(test)]
@@ -1317,14 +1339,20 @@ mod tests {
     }
 
     fn ok_value(value: Value) -> Value {
-        let Value::Object(handle) = value else { panic!("Result attendu"); };
+        let Value::Object(handle) = value else {
+            panic!("Result attendu");
+        };
         let object = handle.borrow();
-        let Object::Result { ok: true, value } = &*object else { panic!("Ok attendu"); };
+        let Object::Result { ok: true, value } = &*object else {
+            panic!("Ok attendu");
+        };
         value.clone()
     }
 
     fn is_err_result(value: Value) -> bool {
-        let Value::Object(handle) = value else { return false; };
+        let Value::Object(handle) = value else {
+            return false;
+        };
         matches!(&*handle.borrow(), Object::Result { ok: false, .. })
     }
 
@@ -1332,12 +1360,30 @@ mod tests {
     fn regex_matches_and_reports_unicode_character_offsets() {
         let result = native_regex_find(&[s("é."), s("Aéx")]).unwrap();
         let inner = ok_value(result);
-        let Value::Object(option) = inner else { panic!("Option attendue"); };
-        let Object::Option(Some(inner)) = &*option.borrow() else { panic!("Some attendu"); };
-        let Value::Object(record) = inner else { panic!("Record attendu"); };
-        let Object::Record(fields) = &*record.borrow() else { panic!("Record attendu"); };
-        let start = fields.iter().find(|(name, _)| name == "start").unwrap().1.clone();
-        let end = fields.iter().find(|(name, _)| name == "end").unwrap().1.clone();
+        let Value::Object(option) = inner else {
+            panic!("Option attendue");
+        };
+        let Object::Option(Some(inner)) = &*option.borrow() else {
+            panic!("Some attendu");
+        };
+        let Value::Object(record) = inner else {
+            panic!("Record attendu");
+        };
+        let Object::Record(fields) = &*record.borrow() else {
+            panic!("Record attendu");
+        };
+        let start = fields
+            .iter()
+            .find(|(name, _)| name == "start")
+            .unwrap()
+            .1
+            .clone();
+        let end = fields
+            .iter()
+            .find(|(name, _)| name == "end")
+            .unwrap()
+            .1
+            .clone();
         assert_eq!(start, Value::Integer(1));
         assert_eq!(end, Value::Integer(3));
     }
@@ -1356,24 +1402,46 @@ mod tests {
 
         let split = native_regex_split(&[s(",\\s*"), s("a, b,c")]).unwrap();
         let value = ok_value(split);
-        let Value::Object(array) = value else { panic!("Array attendu"); };
-        let Object::Array(items) = &*array.borrow() else { panic!("Array attendu"); };
-        let actual = items.iter().map(|item| item.as_string_value().unwrap()).collect::<Vec<_>>();
+        let Value::Object(array) = value else {
+            panic!("Array attendu");
+        };
+        let Object::List(items) = &*array.borrow() else {
+            panic!("Array attendu");
+        };
+        let actual = items
+            .iter()
+            .map(|item| item.as_string_value().unwrap())
+            .collect::<Vec<_>>();
         assert_eq!(actual, vec!["a", "b", "c"]);
     }
 
     #[test]
     fn regex_supports_quantifiers_classes_anchors_and_captures() {
-        let value = ok_value(
-            native_regex_find(&[s(r"^(ab)+([0-9]{2})$"), s("abab42")]).unwrap(),
-        );
-        let Value::Object(option) = value else { panic!(); };
-        let Object::Option(Some(inner)) = &*option.borrow() else { panic!(); };
-        let Value::Object(record) = inner else { panic!(); };
-        let Object::Record(fields) = &*record.borrow() else { panic!(); };
-        let groups = fields.iter().find(|(name, _)| name == "groups").unwrap().1.clone();
-        let Value::Object(groups_handle) = groups else { panic!("groups attendu"); };
-        let Object::Array(items) = &*groups_handle.borrow() else { panic!("groups attendu"); };
+        let value = ok_value(native_regex_find(&[s(r"^(ab)+([0-9]{2})$"), s("abab42")]).unwrap());
+        let Value::Object(option) = value else {
+            panic!();
+        };
+        let Object::Option(Some(inner)) = &*option.borrow() else {
+            panic!();
+        };
+        let Value::Object(record) = inner else {
+            panic!();
+        };
+        let Object::Record(fields) = &*record.borrow() else {
+            panic!();
+        };
+        let groups = fields
+            .iter()
+            .find(|(name, _)| name == "groups")
+            .unwrap()
+            .1
+            .clone();
+        let Value::Object(groups_handle) = groups else {
+            panic!("groups attendu");
+        };
+        let Object::List(items) = &*groups_handle.borrow() else {
+            panic!("groups attendu");
+        };
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].to_string(), "Some(ab)");
         assert_eq!(items[1].to_string(), "Some(42)");
@@ -1381,21 +1449,34 @@ mod tests {
 
     #[test]
     fn regex_repetition_is_greedy_and_non_overlapping() {
-        let value = ok_value(
-            native_regex_find(&[s(r"[0-9]+"), s("a123b45")]).unwrap(),
-        );
-        let Value::Object(option) = value else { panic!(); };
-        let Object::Option(Some(inner)) = &*option.borrow() else { panic!(); };
-        let Value::Object(record) = inner else { panic!(); };
-        let Object::Record(fields) = &*record.borrow() else { panic!(); };
-        let matched = fields.iter().find(|(name, _)| name == "text").unwrap().1.clone();
+        let value = ok_value(native_regex_find(&[s(r"[0-9]+"), s("a123b45")]).unwrap());
+        let Value::Object(option) = value else {
+            panic!();
+        };
+        let Object::Option(Some(inner)) = &*option.borrow() else {
+            panic!();
+        };
+        let Value::Object(record) = inner else {
+            panic!();
+        };
+        let Object::Record(fields) = &*record.borrow() else {
+            panic!();
+        };
+        let matched = fields
+            .iter()
+            .find(|(name, _)| name == "text")
+            .unwrap()
+            .1
+            .clone();
         assert_eq!(matched.as_string_value().unwrap(), "123");
 
-        let split = ok_value(
-            native_regex_split(&[s(r"[0-9]+"), s("a123b45")]).unwrap(),
-        );
-        let Value::Object(array) = split else { panic!(); };
-        let Object::Array(items) = &*array.borrow() else { panic!(); };
+        let split = ok_value(native_regex_split(&[s(r"[0-9]+"), s("a123b45")]).unwrap());
+        let Value::Object(array) = split else {
+            panic!();
+        };
+        let Object::List(items) = &*array.borrow() else {
+            panic!();
+        };
         let actual = items
             .iter()
             .map(|item| item.as_string_value().unwrap())
@@ -1428,9 +1509,11 @@ mod tests {
 
     #[test]
     fn regex_escape_rejects_output_over_the_limit_before_appending() {
-        assert!(regex_escape_text_with_limit("\\", 1)
-            .unwrap_err()
-            .contains("result is too large"));
+        assert!(
+            regex_escape_text_with_limit("\\", 1)
+                .unwrap_err()
+                .contains("result is too large")
+        );
         assert_eq!(regex_escape_text_with_limit("a+b", 4).unwrap(), "a\\+b");
     }
 
@@ -1444,7 +1527,10 @@ mod tests {
         };
 
         // The match text and the two captures duplicate 12 bytes in total.
-        assert_eq!(checked_match_record_total(&text, &matched, 0, 12).unwrap(), 12);
+        assert_eq!(
+            checked_match_record_total(&text, &matched, 0, 12).unwrap(),
+            12
+        );
         assert!(checked_match_record_total(&text, &matched, 0, 11).is_err());
         assert!(checked_match_record_total(&text, &matched, 1, 12).is_err());
     }
@@ -1459,9 +1545,11 @@ mod tests {
     #[test]
     fn regex_rejects_excessive_capture_groups() {
         let pattern = "()".repeat(MAX_CAPTURE_GROUPS + 1);
-        assert!(compile(&pattern)
-            .unwrap_err()
-            .contains("too many capture groups"));
+        assert!(
+            compile(&pattern)
+                .unwrap_err()
+                .contains("too many capture groups")
+        );
     }
 
     #[test]

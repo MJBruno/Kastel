@@ -1,6 +1,6 @@
+use super::him::Expression;
 use crate::bytecode::chunk::OpCode;
 use crate::error::compile_error::CompileError;
-use super::him::Expression;
 
 use super::compiler::Compiler;
 use super::variables::Global;
