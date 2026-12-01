@@ -105,10 +105,16 @@ impl VirtualMachine {
         self.read_constant(index)
     }
 
+    /// Synchronise `current_line`/`current_column` (lues pour enrichir les
+    /// erreurs) avec l'instruction en cours : `behind` octets avant `ip`.
     #[inline]
-    pub(crate) fn current_position(&self) -> Result<(usize, usize), RuntimeError> {
+    pub(crate) fn sync_position(&mut self, behind: usize) -> Result<(), RuntimeError> {
         let frame = self.current_frame()?;
+        let (line, column) = frame.chunk.position_at(frame.ip.saturating_sub(behind));
 
-        Ok(frame.chunk.position_at(frame.ip))
+        self.current_line = line;
+        self.current_column = column;
+
+        Ok(())
     }
 }

@@ -945,10 +945,9 @@ impl VirtualMachine {
         }
 
         let receiver_index = self.stack.len() - required;
-        let receiver = self.stack[receiver_index].clone();
-        let args = self.stack[receiver_index..].to_vec();
-
-        self.stack.truncate(receiver_index);
+        // Récepteur + arguments sont déplacés hors de la pile (pas de copie).
+        let args = self.stack.split_off(receiver_index);
+        let receiver = args[0].clone();
 
         // `iter()` : convention unique pour obtenir un itérateur (la syntaxe
         // principale reste `for x in collection`).

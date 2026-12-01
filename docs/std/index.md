@@ -41,6 +41,6 @@ Version: `1.0.0` — API stable.
 - `testing.md` — tests
 - `ops.md` — capabilities opérateurs
 - `api.md` — matrice globale
-- `migration.md` / `breaking.md` — migrations et changements cassants
+- `breaking.md` — migration vers std 1.0 et changements cassants
 - `versioning.md` — politique de versionnement
 - `release_checklist.md` — contrôle avant publication

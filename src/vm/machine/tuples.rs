@@ -9,9 +9,10 @@ impl VirtualMachine {
         }
 
         let start = self.stack.len() - count;
-        let values = self.stack[start..].to_vec();
+        // Les valeurs sont DÉPLACÉES hors de la pile : ni clone ni
+        // décrément de compteur de références par élément.
+        let values = self.stack.split_off(start);
 
-        self.stack.truncate(start);
         self.push(Value::new_tuple(values));
 
         Ok(())

@@ -343,6 +343,18 @@ mod arithmetic {
         assert!(result.is_err());
     }
 
+    /// La position d'erreur n'est plus recalculée à chaque instruction mais
+    /// synchronisée sur le chemin d'erreur : elle doit rester exacte.
+    #[test]
+    fn runtime_error_position_follows_the_failing_line() {
+        let (vm_a, result_a) = run_script("let x = 1 / 0;");
+        let (vm_b, result_b) = run_script("\n\n\n\n\nlet x = 1 / 0;");
+
+        assert!(result_a.is_err() && result_b.is_err());
+        assert_ne!(vm_a.current_line, 0);
+        assert_eq!(vm_b.current_line, vm_a.current_line + 5);
+    }
+
     #[test]
     fn modulo_by_zero_is_an_error() {
         let (_vm, result) = run_script("let x = 1 % 0;");
@@ -744,5 +756,113 @@ mod modules_and_imports {
         // adapter avec un module de test local si std/collections.ks
         // n'existe pas sous ce nom chez vous.
         let _ = compile_only(source);
+    }
+}
+
+// ============================================================
+// 3. CHEMINS CHAUDS DE LA VM — non-régression des optimisations
+// ============================================================
+//
+// Couvre les chemins réécrits pour la performance : lecture/écriture/
+// définition de globales sans allocation, appel rapide de fermetures,
+// appels natifs sans copie d'arguments, littéraux liste/tuple et appels de
+// méthodes par déplacement des valeurs hors de la pile.
+
+mod hot_paths {
+    use super::*;
+
+    #[test]
+    fn global_define_read_and_reassign() {
+        let (vm, result) = run_script(
+            r#"
+            let counter = 1;
+            counter = counter + 41;
+            let doubled = counter * 2;
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(integer(global(&vm, "counter")), 42);
+        assert_eq!(integer(global(&vm, "doubled")), 84);
+    }
+
+    #[test]
+    fn global_redefinition_keeps_a_single_binding() {
+        let (vm, result) = run_script(
+            r#"
+            func twice(n: int) -> int { return n * 2; }
+            let a = twice(4);
+            let b = twice(a);
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(integer(global(&vm, "a")), 8);
+        assert_eq!(integer(global(&vm, "b")), 16);
+    }
+
+    #[test]
+    fn recursive_calls_through_the_fast_call_path() {
+        let (vm, result) = run_script(
+            r#"
+            func fib(n: int) -> int {
+                if n < 2 { return n; }
+                return fib(n - 1) + fib(n - 2);
+            }
+            let result = fib(20);
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(integer(global(&vm, "result")), 6765);
+    }
+
+    #[test]
+    fn native_call_receives_its_arguments_unchanged() {
+        let (vm, result) = run_script(
+            r#"
+            let a = abs(-5);
+            let b = abs(7);
+            let ok = a == 5 && b == 7;
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert!(boolean(global(&vm, "ok")));
+    }
+
+    #[test]
+    fn list_literal_and_method_calls_move_values_correctly() {
+        let (vm, result) = run_script(
+            r#"
+            let xs = [10, 20, 30];
+            xs.add(40);
+            let ok = xs.size() == 4;
+            let empty = [];
+            let empty_ok = empty.size() == 0;
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert!(boolean(global(&vm, "ok")));
+        assert!(boolean(global(&vm, "empty_ok")));
+    }
+
+    #[test]
+    fn tuple_literal_is_built_from_the_stack() {
+        let (_vm, result) = run_script(
+            r#"
+            let t = (1, "deux", 3.0);
+            let u = (4, 5);
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn method_call_on_string_with_arguments() {
+        let (vm, result) = run_script(
+            r#"
+            let s = "kastel";
+            let ok = s.size() == 6;
+            "#,
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert!(boolean(global(&vm, "ok")));
     }
 }

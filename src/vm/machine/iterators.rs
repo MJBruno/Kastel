@@ -244,6 +244,13 @@ impl VirtualMachine {
             // USER ITERATOR
             // ====================================================
             IteratorKind::User { object } => {
+                let has_next = object.get_property("has_next")?;
+                match self.invoke_sync(has_next, &[])? {
+                    Value::Boolean(true) => {}
+                    Value::Boolean(false) => return Err(RuntimeError::IteratorExhausted),
+                    _ => return Err(RuntimeError::TypeError),
+                }
+
                 let method = object.get_property("next")?;
                 self.invoke_sync(method, &[])
             }

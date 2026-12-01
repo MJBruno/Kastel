@@ -64,22 +64,27 @@ impl VirtualMachine {
     ) -> Result<super::RunStatus, RuntimeError> {
         let _gc_scope = gc::enter_heap(self.gc_heap_id);
         let mut gc_check_counter = 0usize;
-        let mut instructions = 0usize;
+        // Sans quantum, le budget est pratiquement illimité : une seule
+        // comparaison par instruction, sans `Option`.
+        let mut budget = instruction_budget.unwrap_or(usize::MAX);
 
         loop {
-            if let Some(error) = self.waiting_error.take()
+            // `is_some()` d'abord : `take()` réécrirait l'`Option` entière
+            // (RuntimeError est volumineux) à chaque instruction.
+            if self.waiting_error.is_some()
+                && let Some(error) = self.waiting_error.take()
                 && !self.propagate_runtime_error(error.clone())?
             {
+                // L'erreur vient de l'instruction précédente (ip - 1).
+                self.sync_position(1)?;
                 self.print_profile();
                 return Err(error);
             }
 
-            if let Some(budget) = instruction_budget
-                && instructions >= budget
-            {
+            if budget == 0 {
                 return Ok(super::RunStatus::Yielded);
             }
-            instructions += 1;
+            budget -= 1;
             if cfg!(feature = "debug_trace") {
                 self.debug_machine()?;
             }
@@ -97,43 +102,26 @@ impl VirtualMachine {
                 }
             }
 
-            // Mettre à jour la position source avant l'exécution
-            // de l'instruction courante.
-            let (line, column) = self.current_position()?;
-
-            self.current_line = line;
-            self.current_column = column;
-
+            // La position source n'est plus recalculée à chaque instruction :
+            // elle n'est lue que sur un chemin d'erreur, où elle est
+            // synchronisée (voir `sync_position`).
             let instruction = self.read_byte()?;
 
             #[cfg(feature = "profile")]
             self.profile_instruction(instruction);
 
-            let result = match instruction {
-                // ========================================================
-                // HOT DISPATCH
-                // ========================================================
-                x if x == OpCode::Loop as u8 => self.loop_back().map(|_| false),
-
-                x if x == OpCode::AddLocalConst as u8 => self.add_local_const().map(|_| false),
-
-                x if x == OpCode::LessLocalConst as u8 => self.less_local_const().map(|_| false),
-
-                x if x == OpCode::JumpIfFalsePop as u8 => self.jump_if_false_pop().map(|_| false),
-
-                x if x == OpCode::LessLocalConstJump as u8 => {
-                    self.less_local_const_jump().map(|_| false)
-                }
-
-                x if x == OpCode::LoopLessAddLocalConst as u8 => {
+            // Un seul `match` sur l'enum : le compilateur produit une table
+            // de saut au lieu d'une chaîne de comparaisons.
+            let result = match OpCode::from_byte(instruction) {
+                Ok(OpCode::Loop) => self.loop_back().map(|_| false),
+                Ok(OpCode::AddLocalConst) => self.add_local_const().map(|_| false),
+                Ok(OpCode::LessLocalConst) => self.less_local_const().map(|_| false),
+                Ok(OpCode::JumpIfFalsePop) => self.jump_if_false_pop().map(|_| false),
+                Ok(OpCode::LessLocalConstJump) => self.less_local_const_jump().map(|_| false),
+                Ok(OpCode::LoopLessAddLocalConst) => {
                     self.loop_less_add_local_const().map(|_| false)
                 }
-
-                x if x == OpCode::AddLocalLocal as u8 => self.add_local_local().map(|_| false),
-
-                // ========================================================
-                // GENERAL DISPATCH
-                // ========================================================
+                Ok(OpCode::AddLocalLocal) => self.add_local_local().map(|_| false),
                 _ => self.dispatch(instruction),
             };
 
@@ -146,10 +134,7 @@ impl VirtualMachine {
                 Ok(false) => {}
 
                 Err(error) => {
-                    let (line, column) = self.current_position()?;
-
-                    self.current_line = line;
-                    self.current_column = column;
+                    self.sync_position(0)?;
 
                     if !self.propagate_runtime_error(error.clone())? {
                         self.print_profile();

@@ -16,6 +16,8 @@ impl VirtualMachine {
     }
 
     pub(crate) fn print_profile(&self) {
+        let total: u64 = self.profile_counts.iter().sum();
+
         let mut entries = self
             .profile_counts
             .iter()
@@ -25,15 +27,16 @@ impl VirtualMachine {
                     return None;
                 }
 
-                let opcode = OpCode::try_from(instruction as u8).ok()?;
+                let name = match OpCode::try_from(instruction as u8) {
+                    Ok(opcode) => format!("{opcode:?}"),
+                    Err(_) => format!("Unknown(0x{instruction:02X})"),
+                };
 
-                Some((format!("{opcode:?}"), count))
+                Some((name, count))
             })
             .collect::<Vec<_>>();
 
         entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.1));
-
-        let total: u64 = entries.iter().map(|entry| entry.1).sum();
 
         eprintln!();
         eprintln!("========== KASTEL VM PROFILE ==========");
@@ -48,11 +51,17 @@ impl VirtualMachine {
         }
 
         eprintln!();
-        eprintln!("{:<28} {:>12}", "Opcode", "count");
-        eprintln!("{:-<28} {:-<12}", "", "");
+        eprintln!("{:<28} {:>12} {:>10}", "Opcode", "count", "share");
+        eprintln!("{:-<28} {:-<12} {:-<10}", "", "", "");
 
         for (name, count) in entries {
-            eprintln!("{:<28} {:>12}", name, count);
+            let percentage = if total == 0 {
+                0.0
+            } else {
+                (count as f64 / total as f64) * 100.0
+            };
+
+            eprintln!("{:<28} {:>12} {:>9.2}%", name, count, percentage);
         }
 
         eprintln!("========================================");

@@ -21,14 +21,56 @@ impl VirtualMachine {
         Rc::clone(&self.globals)
     }
 
+    /// Lit l'opérande de constante d'une instruction globale et exécute `f`
+    /// avec le NOM de la variable, emprunté directement dans la table des
+    /// constantes : aucune copie de la valeur, aucune allocation de `String`
+    /// (ces instructions sont parmi les plus fréquentes : chaque appel de
+    /// fonction libre passe par un `GetGlobal`).
+    #[inline(always)]
+    fn with_global_name<R>(
+        &mut self,
+        wide: bool,
+        f: impl FnOnce(&str) -> Result<R, RuntimeError>,
+    ) -> Result<R, RuntimeError> {
+        let index = self.read_constant_operand(wide)? as usize;
+
+        let frame = self.frames.last().ok_or(RuntimeError::InvalidFunction)?;
+        let constant = frame
+            .chunk
+            .constants
+            .get(index)
+            .ok_or(RuntimeError::InvalidFunction)?;
+
+        let Value::Object(handle) = constant else {
+            return Err(RuntimeError::TypeError);
+        };
+
+        let object = handle.borrow();
+        let Object::String(name) = &*object else {
+            return Err(RuntimeError::TypeError);
+        };
+
+        f(name.as_str())
+    }
+
     pub(crate) fn define_global(&mut self, wide: bool) -> Result<(), RuntimeError> {
-        let constant = self.read_constant_byte(wide)?;
-        let name = constant.as_string_value().ok_or(RuntimeError::TypeError)?;
-
+        let globals = self.current_global_env();
         let value = self.pop()?;
-        self.current_global_env().borrow_mut().insert(name, value);
 
-        Ok(())
+        // La table est un `Rc` indépendant de `self` : le nom peut donc rester
+        // emprunté dans les constantes du chunk pendant l'insertion.
+        self.with_global_name(wide, |name| {
+            let mut table = globals.borrow_mut();
+
+            match table.get_mut(name) {
+                Some(slot) => *slot = value,
+                None => {
+                    table.insert(name.to_owned(), value);
+                }
+            }
+
+            Ok(())
+        })
     }
 
     /// `Overload <nom>` : la fonction au sommet de la pile rejoint
@@ -163,15 +205,15 @@ impl VirtualMachine {
     }
 
     pub(crate) fn get_global(&mut self, wide: bool) -> Result<(), RuntimeError> {
-        let constant = self.read_constant_byte(wide)?;
-        let name = constant.as_string_value().ok_or(RuntimeError::TypeError)?;
-
         let globals = self.current_global_env();
-        let value = globals
-            .borrow()
-            .get(&name)
-            .cloned()
-            .ok_or(RuntimeError::TypeError)?;
+
+        let value = self.with_global_name(wide, |name| {
+            globals
+                .borrow()
+                .get(name)
+                .cloned()
+                .ok_or(RuntimeError::TypeError)
+        })?;
 
         self.push(value);
 
@@ -179,19 +221,17 @@ impl VirtualMachine {
     }
 
     pub(crate) fn set_global(&mut self, wide: bool) -> Result<(), RuntimeError> {
-        let constant = self.read_constant_byte(wide)?;
-        let name = constant.as_string_value().ok_or(RuntimeError::TypeError)?;
-
         let globals = self.current_global_env();
-
-        if !globals.borrow().contains_key(&name) {
-            return Err(RuntimeError::TypeError);
-        }
-
         let value = self.peek()?.clone();
-        globals.borrow_mut().insert(name, value);
 
-        Ok(())
+        self.with_global_name(wide, |name| {
+            let mut table = globals.borrow_mut();
+            let target = table.get_mut(name).ok_or(RuntimeError::TypeError)?;
+
+            *target = value;
+
+            Ok(())
+        })
     }
 
     pub(crate) fn get_local(&mut self) -> Result<(), RuntimeError> {

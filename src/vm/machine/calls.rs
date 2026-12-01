@@ -90,6 +90,22 @@ impl VirtualMachine {
             return Err(RuntimeError::InvalidFunction);
         }
 
+        // Chemin rapide : appel d'une fermeture synchrone ordinaire (le cas
+        // dominant). Un seul emprunt, sans cloner la valeur appelée ni
+        // examiner les autres formes appelables (méthode liée, surcharges).
+        let plain_closure = match self.stack.get(callee_index) {
+            Some(Value::Object(handle)) => match &*handle.borrow() {
+                Object::Closure(closure) if !closure.function.is_async => Some(handle.clone()),
+                _ => None,
+            },
+            Some(_) => None,
+            None => return Err(RuntimeError::StackUnderflow),
+        };
+
+        if let Some(closure) = plain_closure {
+            return self.call(closure, arg_count);
+        }
+
         let callee = self
             .stack
             .get(callee_index)
@@ -215,13 +231,14 @@ impl VirtualMachine {
                     .checked_add(arg_count)
                     .ok_or(RuntimeError::InvalidFunction)?;
 
+                // Les natives ne reçoivent qu'une tranche en lecture seule :
+                // inutile de copier les arguments dans un `Vec`.
                 let args = self
                     .stack
                     .get(args_start..args_end)
-                    .ok_or(RuntimeError::StackUnderflow)?
-                    .to_vec();
+                    .ok_or(RuntimeError::StackUnderflow)?;
 
-                let result = native(&args)?;
+                let result = native(args)?;
 
                 self.stack.truncate(callee_index);
                 self.push(result);
@@ -353,10 +370,6 @@ impl VirtualMachine {
                 self.collect_garbage();
             }
 
-            let (line, column) = self.current_position()?;
-            self.current_line = line;
-            self.current_column = column;
-
             let instruction = self.read_byte()?;
 
             match self.dispatch(instruction) {
@@ -368,6 +381,8 @@ impl VirtualMachine {
                 Ok(false) => {}
 
                 Err(error) => {
+                    self.sync_position(0)?;
+
                     match self.propagate_runtime_error_until(error.clone(), base_frame_len) {
                         Ok(true) => {}
 

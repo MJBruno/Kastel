@@ -1,7 +1,7 @@
+/target/
 **/target/
 .vscode/
 .idea/
 *.swp
 *.swo
-.DS_Store 
-
+.DS_Store

@@ -696,19 +696,19 @@ Kastel provides several tracing levels.
 ### VM trace
 
 ```bash
-cargo run --bin kastel --features debug_trace -- demo/main.ks
+cargo run --bin kastel --features debug_trace -- examples/main.ks
 ```
 
 ### GC trace
 
 ```bash
-cargo run --bin kastel --features trace_gc -- demo/main.ks
+cargo run --bin kastel --features trace_gc -- examples/main.ks
 ```
 
 ### VM + GC
 
 ```bash
-cargo run --bin kastel --features "debug_trace,trace_gc" -- demo/main.ks
+cargo run --bin kastel --features "debug_trace,trace_gc" -- examples/main.ks
 ```
 
 These tools make it possible to inspect:
@@ -731,8 +731,18 @@ scheduler activity
 ```text
 Kastel/
 │
-├── demo/
-│   └── main.ks
+├── .github/
+│   └── workflows/
+│
+├── docs/
+│   └── std/
+│
+├── examples/
+│   ├── main.ks
+│   ├── langage/
+│   ├── std/
+│   ├── reseau/
+│   └── serveur/
 │
 ├── src/
 │   ├── app/
@@ -757,7 +767,11 @@ Kastel/
 │       └── machine/
 │           └── scheduler.rs
 │
-├── tests/
+├── std/
+├── test/
+│   ├── errors/
+│   ├── regression/
+│   └── std/
 ├── Cargo.toml
 ├── Cargo.lock
 ├── LICENSE
@@ -927,19 +941,19 @@ cargo test
 Run a program:
 
 ```bash
-cargo run --bin kastel -- demo/main.ks
+cargo run --bin kastel -- examples/main.ks
 ```
 
 Avec la trace GC :
 
 ```bash
-cargo run --bin kastel --features trace_gc -- demo/main.ks
+cargo run --bin kastel --features trace_gc -- examples/main.ks
 ```
 
 Avec la trace VM :
 
 ```bash
-cargo run --bin kastel --features debug_trace -- demo/main.ks
+cargo run --bin kastel --features debug_trace -- examples/main.ks
 ```
 
 ---
