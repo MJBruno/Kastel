@@ -41,7 +41,9 @@ fn expect_non_negative_count(value: &Value) -> Result<usize, RuntimeError> {
     let count = expect_integer(value)?;
 
     if count < 0 {
-        return Err(RuntimeError::TypeError);
+        return Err(RuntimeError::FormatError(format!(
+            "un entier positif ou nul est attendu (reçu {count})"
+        )));
     }
 
     usize::try_from(count).map_err(|_| RuntimeError::TypeError)

@@ -381,7 +381,10 @@ impl VirtualMachine {
                 Ok(false) => {}
 
                 Err(error) => {
-                    self.sync_position(0)?;
+                    // `ip` pointe déjà sur l'instruction SUIVANTE : la position de
+                    // l'instruction fautive est celle de son dernier octet (ip - 1),
+                    // émis avec la même ligne/colonne que son opcode.
+                    self.sync_position(1)?;
 
                     match self.propagate_runtime_error_until(error.clone(), base_frame_len) {
                         Ok(true) => {}
