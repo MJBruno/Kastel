@@ -356,6 +356,18 @@ mod arithmetic {
     }
 
     #[test]
+    fn runtime_error_points_at_the_failing_statement_not_the_next_one() {
+        // `let b = ...` ne génère aucune instruction après l'appel : la
+        // position lue à `ip` retombait sur l'instruction de la ligne 3.
+        let (vm, result) = run_script(
+            "let a = 1;\nlet b = \"*\".repeat(0 - 1);\nprintln(a);",
+        );
+
+        assert!(result.is_err());
+        assert_eq!(vm.current_line, 2);
+    }
+
+    #[test]
     fn modulo_by_zero_is_an_error() {
         let (_vm, result) = run_script("let x = 1 % 0;");
         assert!(result.is_err());
